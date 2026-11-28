@@ -27,6 +27,7 @@
 import json
 import os
 import io
+import hashlib
 import sys
 from pathlib import Path
 import requests
@@ -1471,6 +1472,33 @@ class Test_Mscolab:
         assert self.window.mscolab.active_op_id is not None
         assert self.window.mscolab.active_operation_name == "new_name"
 
+    def test_rename_operation_keeps_one_operation_list_reload(self, qtbot):
+        """
+        Every rename connected the operation list update to reload_operation_list once more, so each update
+        reloaded the list once per rename so far (#3333). The server tells all clients after a rename.
+        """
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
+        self._login(qtbot, emailid=self.userdata[0], password=self.userdata[2])
+        self._activate_operation_at_index(0)
+        conn = self.window.mscolab.conn
+        updates = []
+        conn.signal_operation_list_updated.connect(lambda: updates.append(1))
+        receivers = conn.receivers(conn.signal_operation_list_updated)
+        operations = self.window.listOperationsMSC
+        activation_receivers = operations.receivers(operations.itemActivated)
+        for name in ("renamed_once", "renamed_twice"):
+            with mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=(name, True)), \
+                    mock.patch("PyQt5.QtWidgets.QMessageBox.information", return_value=QtWidgets.QMessageBox.Ok):
+                self.window.actionRenameOperation.trigger()
+            assert self.window.mscolab.active_operation_name == name
+        # the update the server sends to all clients after a rename reaches this one too (a lower bound, the
+        # server may send other updates as well)
+        qtbot.wait_until(lambda: len(updates) >= 2)
+        # a rename and the reloads of the operation list add no connection
+        assert conn.receivers(conn.signal_operation_list_updated) == receivers
+        assert operations.receivers(operations.itemActivated) == activation_receivers
+
     @mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=("new_description", True))
     def test_update_description(self, mocktext, qtbot):
         self._connect_to_mscolab(qtbot)
@@ -1896,6 +1924,80 @@ class Test_Mscolab:
             self.window.mscolab.fetch_profile_image(refresh=True)
             critbox.assert_called_once()
         assert not self.window.mscolab.profile_dialog.gravatarLabel.pixmap().isNull()
+
+    @pytest.mark.parametrize("outcome, message", [
+        ("ok", "Please add your email"), ("not found", "Gravatar not found"), ("timeout", "Could not fetch Gravatar"),
+        ("no image", "Could not fetch Gravatar"), ("too large", "Could not fetch Gravatar"),
+        ("cmyk", "Please add your email"), ("tiff", "Could not fetch Gravatar"),
+        ("save fails", "Could not fetch Gravatar"), ("chunk too large", "Could not fetch Gravatar"),
+        ("broken png", "Could not fetch Gravatar")])
+    def test_fetch_gravatar_with_a_timeout(self, qtbot, monkeypatch, tmp_path, outcome, message):
+        """The Gravatar was downloaded with urlretrieve, without a timeout: a server not answering blocked msui"""
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: "something@something.org"}})
+        self._create_user(qtbot, "something", "something@something.org", "something", "Test User")
+        from mslib.msui.utils import constants as msui_constants
+        # a directory of its own, nothing is left for later tests
+        monkeypatch.setattr(msui_constants, "GRAVATAR_DIR_PATH", tmp_path / "gravatars")
+        self.window.mscolab.profile_action.trigger()
+        email_hash = hashlib.md5(self.window.mscolab.email.encode("utf-8").lower(), usedforsecurity=False).hexdigest()
+        cached = msui_constants.GRAVATAR_DIR_PATH / f"{email_hash}.png"
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (4, 4), color="red").save(cached)
+        before = cached.read_bytes()
+        png = io.BytesIO()
+        Image.new("RGB", (8, 8), color="cyan").save(png, format="PNG")
+        response = mock.Mock(content=png.getvalue())
+        get = mock.Mock(return_value=response)
+        if outcome == "not found":
+            response.raise_for_status.side_effect = requests.exceptions.HTTPError("404 Not Found")
+        elif outcome == "timeout":
+            get.side_effect = requests.exceptions.ConnectTimeout()
+        elif outcome == "no image":
+            response.content = b"<html>proxy page</html>"
+        elif outcome == "cmyk":
+            # PNG can't store CMYK; saving it as the Gravatar raised OSError
+            jpeg = io.BytesIO()
+            Image.new("CMYK", (8, 8)).save(jpeg, format="JPEG")
+            response.content = jpeg.getvalue()
+        elif outcome == "tiff":
+            # a format a Gravatar doesn't come in, not opened
+            tiff = io.BytesIO()
+            Image.new("RGB", (8, 8)).save(tiff, format="TIFF")
+            response.content = tiff.getvalue()
+        # "too large": PIL refuses an image with more than twice MAX_IMAGE_PIXELS (DecompressionBombError)
+        max_pixels = 10 if outcome == "too large" else Image.MAX_IMAGE_PIXELS
+        # "save fails": e.g. a full disk while the Gravatar is written
+        save = Image.Image.save
+        if outcome == "save fails":
+            save = mock.Mock(side_effect=OSError("No space left on device"))
+        # "chunk too large": e.g. a text chunk decompressing beyond MAX_TEXT_CHUNK raises ValueError in Pillow
+        image_open = Image.open
+        if outcome == "chunk too large":
+            image_open = mock.Mock(side_effect=ValueError("Decompressed data too large"))
+        elif outcome == "broken png":
+            # an IDAT chunk shorter than its data: Pillow then reads image data as the next chunk header
+            broken = bytearray(png.getvalue())
+            idat = broken.index(b"IDAT") - 4
+            broken[idat:idat + 4] = (1).to_bytes(4, "big")
+            response.content = bytes(broken)
+            with pytest.raises(SyntaxError):
+                Image.open(io.BytesIO(response.content)).load()
+        with mock.patch.object(mscolab.requests, "get", get), mock.patch("mslib.msui.mscolab.show_popup") as popup, \
+                mock.patch.object(Image, "MAX_IMAGE_PIXELS", max_pixels), \
+                mock.patch.object(Image.Image, "save", save), mock.patch.object(Image, "open", image_open):
+            self.window.mscolab.fetch_gravatar(refresh=True)
+        get.assert_called_once()
+        assert get.call_args.kwargs["timeout"] == tuple(config_loader(dataset="MSCOLAB_timeout"))
+        popup.assert_called_once()
+        assert popup.call_args.args[2].startswith(message)
+        if outcome in ("ok", "cmyk"):
+            assert Image.open(cached).size == (8, 8)
+        else:
+            # a failed refresh keeps the cached Gravatar, also for an answer that isn't an image or a failed write
+            assert cached.read_bytes() == before
+        # no temporary file is left
+        assert [path.name for path in cached.parent.iterdir()] == [cached.name]
 
     def test_upload_and_fetch_profile_image(self, qtbot, tmp_path):
         self._connect_to_mscolab(qtbot)

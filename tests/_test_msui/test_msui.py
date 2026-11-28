@@ -160,6 +160,54 @@ def test_multiple_times_save_filename(qtbot, tmp_path):
         msui.close()
 
 
+def test_config_editor_blocks_the_other_windows(qtbot):
+    """
+    The configuration editor saves all settings it shows. While it is open, msui must not change the settings
+    file underneath, e.g. add a loaded WMS server to its list, which saving would undo (#3318 review).
+    """
+    window = msui_mw.MSUIMainWindow()
+    window.create_new_flight_track()
+    window.show()
+    QtTest.QTest.qWaitForWindowExposed(window)
+    window.actionTopView.trigger()
+    top = window.listViews.item(0).window
+    QtTest.QTest.qWaitForWindowExposed(top)
+    model = window.active_flight_track
+    assert len(model.waypoints) == 2 and top.btRoundtrip.isEnabled()
+    # a click as the window system delivers it; QTest.mouseClick on a widget bypasses the modality
+    pos = top.btRoundtrip.mapTo(top, top.btRoundtrip.rect().center())
+
+    window.open_config_editor()
+    QtTest.QTest.qWaitForWindowExposed(window.config_editor)
+    assert QtWidgets.QApplication.activeModalWidget() is window.config_editor
+    QtTest.QTest.mouseClick(top.windowHandle(), QtCore.Qt.LeftButton, QtCore.Qt.NoModifier, pos)
+    assert len(model.waypoints) == 2
+
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes):
+        window.config_editor.close()
+    qtbot.wait_until(lambda: QtWidgets.QApplication.activeModalWidget() is None)
+    QtTest.QTest.mouseClick(top.windowHandle(), QtCore.Qt.LeftButton, QtCore.Qt.NoModifier, pos)
+    assert len(model.waypoints) == 3
+    top.hide()
+    window.hide()
+
+
+def test_open_ftml_that_is_no_flight_track(qtbot, tmp_path):
+    """
+    An FTML file that isn't a flight track gives a message, it raised IndexError in the check (#3336)
+    """
+    filename = tmp_path / "not_a_flight_track.ftml"
+    filename.write_text("<a/>")
+    window = msui_mw.MSUIMainWindow()
+    count = window.listFlightTracks.count()
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.critical") as critical:
+        window.create_new_flight_track(filename=str(filename))
+    critical.assert_called_once()
+    assert window.listFlightTracks.count() == count
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes):
+        window.close()
+
+
 class Test_MSS_TutorialMode:
     @pytest.fixture(autouse=True)
     def setup(self, qtbot, qapp):
@@ -257,7 +305,8 @@ class Test_MSS_AboutDialog:
         with urlopen(self.window.milestone_url) as f:
             text = f.read().decode("utf-8")
         expected_version = __version__
-        pattern = rf'value="is:closed milestone:{re.escape(expected_version)}"'
+        # GitHub puts a space after the query in the search field
+        pattern = rf'value="is:closed milestone:{re.escape(expected_version)}\s*"'
         assert re.search(pattern, text), f"Expected milestone format not found: {expected_version}"
 
 
