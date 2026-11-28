@@ -31,6 +31,7 @@
 """
 import html
 import os
+import tempfile
 import io
 import hashlib
 import logging
@@ -39,7 +40,6 @@ import requests
 import re
 import mimetypes
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
@@ -170,6 +170,8 @@ class MSUIMscolab(QtCore.QObject):
         self.ui.actionViewDescription.triggered.connect(self.view_description)
 
         self.ui.filterCategoryCb.currentIndexChanged.connect(self.operation_category_handler)
+        # connected here once, not in add_operations_to_ui, which runs on every reload
+        self.ui.listOperationsMSC.itemActivated.connect(self.set_active_op_id)
         # connect slot for handling operation options combobox
         self.ui.workLocallyCheckbox.stateChanged.connect(self.handle_work_locally_toggle)
         self.ui.serverOptionsCb.currentIndexChanged.connect(self.server_options_handler)
@@ -417,7 +419,7 @@ class MSUIMscolab(QtCore.QObject):
 
     def fetch_gravatar(self, refresh):
         # Display default gravatar if custom profile image is not set
-        email_hash = hashlib.md5(bytes(self.email.encode('utf-8')).lower()).hexdigest()
+        email_hash = hashlib.md5(bytes(self.email.encode('utf-8')).lower(), usedforsecurity=False).hexdigest()
         email_in_config = self.email in config_loader(dataset="gravatar_ids")
         constants.GRAVATAR_DIR_PATH.mkdir(parents=True, exist_ok=True)
         gravatar_img_path = constants.GRAVATAR_DIR_PATH / f"{email_hash}.png"
@@ -432,17 +434,41 @@ class MSUIMscolab(QtCore.QObject):
             # fetch gravatar image
             gravatar_url = f"https://www.gravatar.com/avatar/{email_hash}.png?s=80&d=404"
             try:
-                urllib.request.urlretrieve(gravatar_url, str(gravatar_img_path))
-                img = Image.open(str(gravatar_img_path))
-                img.save(str(gravatar_img_path))
-            except urllib.error.HTTPError:
+                # urlretrieve had no timeout, an unresponsive server blocked msui
+                timeout = tuple(config_loader(dataset="MSCOLAB_timeout"))
+                response = requests.get(gravatar_url, timeout=timeout)
+                response.raise_for_status()
+            except requests.exceptions.HTTPError:
                 if refresh:
                     show_popup(self.prof_diag, "Error", "Gravatar not found")
                 return
-            except urllib.error.URLError:
+            except requests.exceptions.RequestException:
                 if refresh:
                     show_popup(self.prof_diag, "Error", "Could not fetch Gravatar")
                 return
+            tmp_name = None
+            try:
+                # only formats a Gravatar comes in; e.g. EPS would run Ghostscript
+                img = Image.open(io.BytesIO(response.content), formats=["PNG", "JPEG", "GIF", "WEBP"])
+                img.load()
+                if img.mode not in ("1", "L", "LA", "I", "I;16", "P", "RGB", "RGBA"):
+                    # e.g. a CMYK JPEG; PNG can't store these modes
+                    img = img.convert("RGBA" if img.has_transparency_data else "RGB")
+                # written next to the cached Gravatar, with a name of its own, and moved over it only when complete
+                fd, tmp_name = tempfile.mkstemp(dir=gravatar_img_path.parent, prefix=".gravatar-", suffix=".png")
+                os.close(fd)
+                img.save(tmp_name, format="PNG")
+                os.replace(tmp_name, gravatar_img_path)
+            except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError, SyntaxError, EOFError):
+                # e.g. the page of a proxy, a huge or broken image (Pillow raises SyntaxError for a broken PNG chunk),
+                # or a full disk; a cached Gravatar stays as it is
+                if refresh:
+                    show_popup(self.prof_diag, "Error", "Could not fetch Gravatar")
+                return
+            finally:
+                # never left behind; after os.replace it is gone already
+                if tmp_name is not None and os.path.exists(tmp_name):
+                    os.remove(tmp_name)
 
         if refresh and not email_in_config:
             show_popup(
@@ -481,7 +507,7 @@ class MSUIMscolab(QtCore.QObject):
     def remove_gravatar(self):
         if self.gravatar is None:
             return
-        email_hash = hashlib.md5(bytes(self.email.encode('utf-8')).lower()).hexdigest()
+        email_hash = hashlib.md5(bytes(self.email.encode('utf-8')).lower(), usedforsecurity=False).hexdigest()
         gravatar_img_path = constants.GRAVATAR_DIR_PATH / f"{email_hash}.png"
 
         # remove cached gravatar image if not found in config
@@ -750,7 +776,9 @@ class MSUIMscolab(QtCore.QObject):
             self.signal_operation_added.emit(op_id, path)
         else:
             self.error_dialog = QtWidgets.QErrorMessage()
-            self.error_dialog.showMessage('The path already exists')
+            self.error_dialog.showMessage(
+                "The server refused to create the operation, e.g. its name exists already or its flight track "
+                "is invalid.")
 
     def _operations(self):
         """
@@ -1033,8 +1061,6 @@ class MSUIMscolab(QtCore.QObject):
             self.set_operation_desc_label(self.active_operation_description)
             self.reload_operation_list()
             self.reload_windows_slot()
-            # Update other user's operation list
-            self.conn.signal_operation_list_updated.connect(self.reload_operation_list)
 
             QMessageBox.information(
                 self.ui,
@@ -1091,8 +1117,9 @@ class MSUIMscolab(QtCore.QObject):
             self.ui.serverOptionsCb.hide()
             self.waypoints_model = None
             self.load_wps_from_server()
+            # reload_local_wp gives the views the local copy, a second reload requested every map again
+            self.reload_view_windows()
         self.show_operation_options()
-        self.reload_view_windows()
 
     def create_local_operation_file(self, local_dir):
         """
@@ -1120,7 +1147,7 @@ class MSUIMscolab(QtCore.QObject):
     def reload_local_wp(self):
         self.waypoints_model = ft.WaypointsTableModel(filename=self.local_ftml_file, data_dir=self.data_dir)
         self.waypoints_model.changeMessageSignal.connect(self.handle_change_message)
-        self.waypoints_model.dataChanged.connect(self.handle_waypoints_changed)
+        self.connect_waypoints_model()
         self.reload_view_windows()
 
     def operation_category_handler(self, update_operations=True):
@@ -1163,7 +1190,7 @@ class MSUIMscolab(QtCore.QObject):
                 self.waypoints_model = ft.WaypointsTableModel(xml_content=xml_content)
                 self.waypoints_model.changeMessageSignal.connect(self.handle_change_message)
                 self.waypoints_model.save_to_ftml(self.local_ftml_file)
-                self.waypoints_model.dataChanged.connect(self.handle_waypoints_changed)
+                self.connect_waypoints_model()
                 self.reload_view_windows()
                 show_popup(self.ui, "Success", "New Waypoints Fetched To Local File!", icon=1)
         self.merge_dialog.close()
@@ -1182,7 +1209,7 @@ class MSUIMscolab(QtCore.QObject):
                 self.waypoints_model = ft.WaypointsTableModel(xml_content=xml_content)
                 self.waypoints_model.changeMessageSignal.connect(self.handle_change_message)
                 self.waypoints_model.save_to_ftml(self.local_ftml_file)
-                self.waypoints_model.dataChanged.connect(self.handle_waypoints_changed)
+                self.connect_waypoints_model()
                 self.reload_view_windows()
                 show_popup(self.ui, "Success", "New Waypoints Saved To Server!", icon=1)
         self.merge_dialog.close()
@@ -1296,10 +1323,7 @@ class MSUIMscolab(QtCore.QObject):
 
             # update view window nav elements if open
             for window in self.ui.get_active_views():
-                if self.access_level == "viewer":
-                    window.disable_navbar_action_buttons()
-                else:
-                    window.enable_navbar_action_buttons()
+                self._apply_access_level(window)
 
         # update chat window if open
         if self.chat_window is not None:
@@ -1347,7 +1371,8 @@ class MSUIMscolab(QtCore.QObject):
                 show_popup(self.ui, "Permission Revoked", "Access to an operation was revoked")
                 self.signal_permission_revoked.emit(op_id)
 
-            if self.active_op_id == op_id:
+            # delete_operation_from_list has already reset active_op_id (#3370)
+            if revoked_operation_currently_active:
                 self._activate_first_local_flighttrack()
 
     @QtCore.pyqtSlot(int)
@@ -1360,6 +1385,7 @@ class MSUIMscolab(QtCore.QObject):
             if operation_name is None:
                 operation_name = old_operation_name
             show_popup(self.ui, "Information", f'Active operation "{operation_name}" is inaccessible!', icon=1)
+            self._activate_first_local_flighttrack()
 
     @QtCore.pyqtSlot(int, int)
     def update_active_user_label(self, op_id, count):
@@ -1449,7 +1475,6 @@ class MSUIMscolab(QtCore.QObject):
                        f'Active operation "{self.active_operation_name}" is inaccessible!', icon=1)
             self._activate_first_local_flighttrack()
 
-        self.ui.listOperationsMSC.itemActivated.connect(self.set_active_op_id)
         self.new_op_id = None
         return parsed
 
@@ -1521,10 +1546,7 @@ class MSUIMscolab(QtCore.QObject):
         # set new waypoints model to open views
         for window in self.ui.get_active_views():
             window.setFlightTrackModel(self.waypoints_model)
-            if self.access_level == "viewer":
-                window.disable_navbar_action_buttons()
-            else:
-                window.enable_navbar_action_buttons()
+            self._apply_access_level(window)
 
         self.ui.switch_to_mscolab()
 
@@ -1631,7 +1653,7 @@ class MSUIMscolab(QtCore.QObject):
             self.waypoints_model = ft.WaypointsTableModel(xml_content=xml_content)
             self.waypoints_model.changeMessageSignal.connect(self.handle_change_message)
             self.waypoints_model.name = self.active_operation_name
-            self.waypoints_model.dataChanged.connect(self.handle_waypoints_changed)
+            self.connect_waypoints_model()
 
     def reload_operations(self):
         logging.debug('reload_operations')
@@ -1648,13 +1670,29 @@ class MSUIMscolab(QtCore.QObject):
         self.load_wps_from_server()
         self.reload_view_windows()
 
+    def _flight_plan_signals(self):
+        """
+        The signals of a change of the flight plan of the active operation, which is sent to the server or written
+        to the local file. Only the flight plan is stored, not the times and fuel (performanceDataChanged).
+        """
+        model = self.waypoints_model
+        return model.dataChanged, model.rowsInserted, model.rowsRemoved, model.modelReset
+
+    def connect_waypoints_model(self):
+        for signal in self._flight_plan_signals():
+            signal.connect(self.handle_waypoints_changed)
+
+    def disconnect_waypoints_model(self):
+        for signal in self._flight_plan_signals():
+            signal.disconnect(self.handle_waypoints_changed)
+
     def handle_waypoints_changed(self, _1=None, _2=None, _3=None, version_name=None):
         logging.debug("handle_waypoints_changed")
         if self.ui.workLocallyCheckbox.isChecked():
             self.waypoints_model.save_to_ftml(self.local_ftml_file)
         else:
             xml_content = self.waypoints_model.get_xml_content()
-            # one change emits dataChanged twice, e.g. from setData and from update_distances; a reloaded flight
+            # skip content that was sent already, e.g. a cell committed with its old value; a reloaded flight
             # track is a new model, so after it the same content is sent again
             sent = (self.waypoints_model, self.active_op_id, xml_content)
             if version_name is None and self.last_sent_flight_track is not None and \
@@ -1670,16 +1708,19 @@ class MSUIMscolab(QtCore.QObject):
         if self.ui.local_active:
             return
 
+        # Setting the model redraws a view; a viewer's controls stay disabled (#3335).
         for window in self.ui.get_active_views():
             window.setFlightTrackModel(self.waypoints_model)
-            if hasattr(window, 'mpl'):
-                if window.name in ("Top View", "Table View"):
-                    # Make Roundtrip Button
-                    window.btRoundtrip.setEnabled(window.is_roundtrip_possible())
-                try:
-                    window.mpl.canvas.waypoints_interactor.redraw_figure()
-                except AttributeError as err:
-                    logging.error("%s" % err)
+            self._apply_access_level(window)
+
+    def _apply_access_level(self, window):
+        """
+        Enables the controls of a view that change the flight track, or disables them for a viewer
+        """
+        if self.access_level == "viewer":
+            window.disable_navbar_action_buttons()
+        else:
+            window.enable_navbar_action_buttons()
 
     def handle_import_msc(self, file_path, extension, function, pickertype):
         logging.debug("handle_import_msc")
@@ -1708,12 +1749,12 @@ class MSUIMscolab(QtCore.QObject):
         if not verify_waypoint_data(xml_content):
             show_popup(self.ui, "Import Failed", f"The file - {file_name}, was not imported!", 0)
             return
-        self.waypoints_model.dataChanged.disconnect(self.handle_waypoints_changed)
+        self.disconnect_waypoints_model()
         self.waypoints_model = model
         self.waypoints_model.changeMessageSignal.connect(self.handle_change_message)
         # the server refuses longer version names
         self.handle_waypoints_changed(version_name=file_name[:MAX_VERSION_NAME_LENGTH])
-        self.waypoints_model.dataChanged.connect(self.handle_waypoints_changed)
+        self.connect_waypoints_model()
         self.reload_view_windows()
         show_popup(self.ui, "Import Success", f"The file - {file_name}, was imported successfully!", 1)
 

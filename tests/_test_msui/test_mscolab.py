@@ -27,6 +27,7 @@
 import json
 import os
 import io
+import hashlib
 import sys
 from pathlib import Path
 import requests
@@ -42,12 +43,13 @@ from tests import constants
 import mslib.msui.utils.auth
 from mslib.mscolab.api import endpoints
 from mslib.mscolab.api.message_type import MessageType
-from mslib.msui.flighttrack import LON, WaypointsTableModel
-from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
+from mslib.msui.flighttrack import LON, TIME_UTC, Waypoint, WaypointsTableModel
+from PyQt5 import QtCore, QtGui, QtTest, QtWidgets, sip
 from mslib.msui.utils.config import MSUIDefaultConfig, read_config_file, config_loader, modify_config_file
 from tests.utils import create_msui_settings_file, ExceptionMock
 from mslib.msui import msui
 from mslib.msui import mscolab
+from mslib.msui import wms_control
 from mslib.msui.mscolab_exceptions import MSColabSessionExpiredError
 
 
@@ -561,6 +563,32 @@ class Test_Mscolab:
         assert self.window.mscolab.active_op_id is not None
         assert self.window.mscolab.active_operation_name == self.operation_name
 
+    @pytest.mark.parametrize("how", ["revoked", "deleted"])
+    def test_losing_the_active_operation_activates_a_local_flight_track(self, qtbot, how):
+        """
+        When the permission for the active operation is revoked, or the operation is deleted, the views show
+        the first local flight track, which becomes the active one. They showed a nameless flight track that
+        belonged to no list (#3370).
+        """
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: self.userdata3[0]}})
+        self._login(qtbot, emailid=self.userdata3[0], password=self.userdata3[2])
+        self._activate_operation_at_index(0)
+        mscolab_ = self.window.mscolab
+        op_id = mscolab_.active_op_id
+        self.window.actionTableView.trigger()
+        tableview = self.window.get_active_views()[0]
+        local = self.window.listFlightTracks.item(0).flighttrack_model
+        assert tableview.waypoints_model is not local
+        with mock.patch("mslib.msui.mscolab.show_popup"):
+            if how == "revoked":
+                mscolab_.handle_revoke_permission(op_id, mscolab_.user["id"])
+            else:
+                mscolab_.handle_operation_deleted(op_id)
+        assert mscolab_.active_op_id is None
+        assert tableview.waypoints_model is local
+        assert self.window.local_active
+
     def test_view_open(self, qtbot):
         self._connect_to_mscolab(qtbot)
         modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
@@ -669,6 +697,156 @@ class Test_Mscolab:
         # verify logged in again
         qtbot.wait_until(assert_label_text)
         # ToDo verify all operations disabled again without a visual check
+
+    def _login_with_multiple_flightpath_topview(self, qtbot):
+        """
+        Logs in, activates an operation and opens a top view with the multiple flightpath dock
+        """
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
+        self._login(qtbot, emailid=self.userdata[0], password=self.userdata[2])
+        self._activate_operation_at_index(0)
+        self.window.actionTopView.trigger()
+        qtbot.wait_until(lambda: len(self.window.get_active_views()) == 1)
+        topview = self.window.listViews.item(0).window
+        topview.cbTools.currentIndexChanged.emit(6)
+        assert topview.docks[5] is not None
+        return topview
+
+    def _login_with_closed_multiple_flightpath_topview(self, qtbot):
+        """
+        As _login_with_multiple_flightpath_topview, and closes the top view again
+        """
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        topview.handle_force_close()
+        qtbot.wait_until(lambda: sip.isdeleted(topview))
+
+    def test_open_topview_forwards_mscolab_signals_to_multiple_flightpath(self, qtbot):
+        """
+        The MSColab signals reach the multiple flightpath dock of an open top view through the main window and
+        the top view
+        """
+        from mslib.mscolab.seed import add_operation, add_user_to_operation
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        operations = topview.docks[5].widget().list_operation_track
+        assert operations.count() == 1
+        with self.app.app_context():
+            assert add_operation("second", "description")
+            assert add_user_to_operation(path="second", emailid=self.userdata[0])
+        op_id = self.window.mscolab.get_op_id("second")
+        with qtbot.wait_signal(topview.signal_render_new_permission) as render:
+            self.window.mscolab.signal_render_new_permission.emit(op_id, "second")
+        assert render.args == [op_id, "second"]
+        assert operations.count() == 2
+        with qtbot.wait_signal(topview.signal_permission_revoked) as revoked:
+            self.window.mscolab.signal_permission_revoked.emit(op_id)
+        assert revoked.args == [op_id]
+        assert operations.count() == 1
+        with qtbot.wait_signal(topview.signal_listFlighttrack_doubleClicked):
+            self.window.mscolab.signal_listFlighttrack_doubleClicked.emit()
+        with qtbot.wait_signal(topview.signal_logout_mscolab):
+            self.window.mscolab.logout()
+
+    def test_permission_signals_after_closing_a_topview_with_multiple_flightpath(self, qtbot):
+        """
+        The top view forwards signals of the main window to its multiple flightpath dock. After the top view
+        is closed, they must not reach it (RuntimeError: wrapped C/C++ object has been deleted, #3329)
+        """
+        self._login_with_closed_multiple_flightpath_topview(qtbot)
+        op_id = self.window.mscolab.active_op_id
+        self.window.signal_render_new_permission.emit(op_id, self.operation_name)
+        self.window.signal_permission_revoked.emit(op_id)
+        self.window.signal_listFlighttrack_doubleClicked.emit()
+        assert self.window.get_active_views() == []
+
+    def test_logout_after_closing_a_topview_with_multiple_flightpath(self, qtbot):
+        """
+        A logout after a top view with the multiple flightpath dock was closed crashed msui with a segmentation
+        fault: the main window emitted into the deleted top view (#3329). Without the fix this kills the test run.
+        """
+        self._login_with_closed_multiple_flightpath_topview(qtbot)
+        self.window.mscolab.logout()
+        assert self.window.mscolab.conn is None
+
+    def _wms_requests_of_side_and_linear_view(self, qtbot, action):
+        """
+        Logs in, activates an operation, opens a side and a linear view with automatically updated WMS controls,
+        and returns the map requests of the views during action(). get_all_maps is replaced by a counter, as no
+        server is loaded.
+        """
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
+        self._login(qtbot, emailid=self.userdata[0], password=self.userdata[2])
+        self._activate_operation_at_index(0)
+        self.window.actionSideView.trigger()
+        self.window.actionLinearView.trigger()
+        qtbot.wait_until(lambda: len(self.window.get_active_views()) == 2)
+        controls = []
+        for view in self.window.get_active_views():
+            view.cbTools.currentIndexChanged.emit(1)
+            controls.append(view.docks[0].widget())
+        requests = []
+        with mock.patch.object(wms_control.VSecWMSControlWidget, "get_all_maps",
+                               lambda wms: requests.append("vsec")), \
+                mock.patch.object(wms_control.LSecWMSControlWidget, "get_all_maps",
+                                  lambda wms: requests.append("lsec")):
+            for wms in controls:
+                wms.btGetMap.setEnabled(True)
+                wms.cbAutoUpdate.setChecked(True)
+            action()
+            for wms in controls:
+                wms.btGetMap.setEnabled(False)
+        return sorted(requests)
+
+    def test_reload_requests_each_wms_image_once(self, qtbot):
+        """
+        A reload of the operation, e.g. after a collaborator's change, gives the views the new flight track,
+        which redraws them. A second redraw requested every vertical and linear section twice (#3335).
+        """
+        assert self._wms_requests_of_side_and_linear_view(
+            qtbot, lambda: self.window.mscolab.reload_wps_from_server()) == ["lsec", "vsec"]
+
+    @pytest.mark.parametrize("asynchronously", [True, False])
+    def test_work_asynchronously_requests_each_wms_image_once(self, qtbot, asynchronously):
+        """
+        Switching "Work Asynchronously" gives the views the local copy or the server's flight track once (#3335)
+        """
+        def toggle():
+            # switching off starts from switched on: one request per view and switch
+            if not asynchronously:
+                self.window.workLocallyCheckbox.setChecked(True)
+            self.window.workLocallyCheckbox.setChecked(asynchronously)
+        requests = self._wms_requests_of_side_and_linear_view(qtbot, toggle)
+        assert requests == (["lsec", "vsec"] if asynchronously else ["lsec", "lsec", "vsec", "vsec"])
+
+    def test_reload_keeps_the_controls_of_a_viewer_disabled(self, qtbot):
+        """
+        A viewer can't change the operation. After a reload the roundtrip buttons were enabled again, and a
+        click changed the flight track until the server refused it (#3335).
+        """
+        from mslib.mscolab.seed import add_user, add_user_to_operation
+        viewer = ("viewer@viewer.org", "viewer", "viewer", "Viewer")
+        with self.app.app_context():
+            assert add_user(*viewer)
+            assert add_user_to_operation(path=self.operation_name, access_level="viewer", emailid=viewer[0])
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: viewer[0]}})
+        self._login(qtbot, emailid=viewer[0], password=viewer[2])
+        self._activate_operation_at_index(0)
+        assert self.window.mscolab.access_level == "viewer"
+        self.window.actionTopView.trigger()
+        self.window.actionTableView.trigger()
+        qtbot.wait_until(lambda: len(self.window.get_active_views()) == 2)
+        views = {view.name: view for view in self.window.get_active_views()}
+        topview, tableview = views["Top View"], views["Table View"]
+        for _ in range(2):
+            self.window.mscolab.reload_wps_from_server()
+            assert topview.waypoints_model is self.window.mscolab.waypoints_model
+            assert not topview.btRoundtrip.isEnabled()
+            assert not tableview.btRoundtrip.isEnabled()
+            assert not tableview.tableWayPoints.isEnabled()
+            assert not any(action.isEnabled() for action in topview.mpl.navbar.actions()
+                           if action.text() in ("Ins WP", "Del WP", "Mv WP"))
 
     def test_marked_bold_only_in_multiple_flight_path_operations_for_active_operation(self, qtbot):
         """
@@ -1094,6 +1272,33 @@ class Test_Mscolab:
         assert self.window.mscolab.active_op_id is not None
         assert self.window.mscolab.active_operation_name == "new_name"
 
+    def test_rename_operation_keeps_one_operation_list_reload(self, qtbot):
+        """
+        Every rename connected the operation list update to reload_operation_list once more, so each update
+        reloaded the list once per rename so far (#3333). The server tells all clients after a rename.
+        """
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
+        self._login(qtbot, emailid=self.userdata[0], password=self.userdata[2])
+        self._activate_operation_at_index(0)
+        conn = self.window.mscolab.conn
+        updates = []
+        conn.signal_operation_list_updated.connect(lambda: updates.append(1))
+        receivers = conn.receivers(conn.signal_operation_list_updated)
+        operations = self.window.listOperationsMSC
+        activation_receivers = operations.receivers(operations.itemActivated)
+        for name in ("renamed_once", "renamed_twice"):
+            with mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=(name, True)), \
+                    mock.patch("PyQt5.QtWidgets.QMessageBox.information", return_value=QtWidgets.QMessageBox.Ok):
+                self.window.actionRenameOperation.trigger()
+            assert self.window.mscolab.active_operation_name == name
+        # the update the server sends to all clients after a rename reaches this one too (a lower bound, the
+        # server may send other updates as well)
+        qtbot.wait_until(lambda: len(updates) >= 2)
+        # a rename and the reloads of the operation list add no connection
+        assert conn.receivers(conn.signal_operation_list_updated) == receivers
+        assert operations.receivers(operations.itemActivated) == activation_receivers
+
     @mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=("new_description", True))
     def test_update_description(self, mocktext, qtbot):
         self._connect_to_mscolab(qtbot)
@@ -1402,18 +1607,30 @@ class Test_Mscolab:
         self._activate_operation_at_index(0)
         mscolab_ = self.window.mscolab
         model = mscolab_.waypoints_model
-        with mock.patch.object(mscolab_.conn, "save_file") as save_file:
-            # setData emits dataChanged twice, from update_distances and for the changed cell
+        with mock.patch.object(mscolab_.conn, "save_file") as save_file, \
+                mock.patch("mslib.msui.flighttrack.save_settings_qsettings"):
+            # times and fuel are not part of the flight plan
+            model.setData(model.index(0, TIME_UTC), "2030-01-01 12:00:00")
+            model.set_performance_settings(dict(model.performance_settings, fuel=1000))
+            save_file.assert_not_called()
             model.setData(model.index(0, LON), QtCore.QVariant(model.waypoint_data(0).lon + 1))
             save_file.assert_called_once()
             assert save_file.call_args.args[:2] == (mscolab_.active_op_id, model.get_xml_content())
+            for change in (lambda: model.insertRows(1, waypoints=[Waypoint(50., 10., 200.)]),
+                           lambda: model.removeRows(1),
+                           model.invert_direction):
+                save_file.reset_mock()
+                change()
+                save_file.assert_called_once()
+                assert save_file.call_args.args[1] == model.get_xml_content()
+            save_file.reset_mock()
             # a reloaded flight track, e.g. after the server refused the change, is sent again when it changes
             mscolab_.waypoints_model = WaypointsTableModel(xml_content=model.get_xml_content())
             mscolab_.handle_waypoints_changed()
-            assert save_file.call_count == 2
+            assert save_file.call_count == 1
             # a version name is always sent
             mscolab_.handle_waypoints_changed(version_name="imported")
-            assert save_file.call_count == 3
+            assert save_file.call_count == 2
 
     def test_user_chosen_text_is_not_markup(self, qtbot):
         markup = '<b>bold</b><img src="file://attacker.example/s/x.png">'
@@ -1507,6 +1724,80 @@ class Test_Mscolab:
             self.window.mscolab.fetch_profile_image(refresh=True)
             critbox.assert_called_once()
         assert not self.window.mscolab.profile_dialog.gravatarLabel.pixmap().isNull()
+
+    @pytest.mark.parametrize("outcome, message", [
+        ("ok", "Please add your email"), ("not found", "Gravatar not found"), ("timeout", "Could not fetch Gravatar"),
+        ("no image", "Could not fetch Gravatar"), ("too large", "Could not fetch Gravatar"),
+        ("cmyk", "Please add your email"), ("tiff", "Could not fetch Gravatar"),
+        ("save fails", "Could not fetch Gravatar"), ("chunk too large", "Could not fetch Gravatar"),
+        ("broken png", "Could not fetch Gravatar")])
+    def test_fetch_gravatar_with_a_timeout(self, qtbot, monkeypatch, tmp_path, outcome, message):
+        """The Gravatar was downloaded with urlretrieve, without a timeout: a server not answering blocked msui"""
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: "something@something.org"}})
+        self._create_user(qtbot, "something", "something@something.org", "something", "Test User")
+        from mslib.msui.utils import constants as msui_constants
+        # a directory of its own, nothing is left for later tests
+        monkeypatch.setattr(msui_constants, "GRAVATAR_DIR_PATH", tmp_path / "gravatars")
+        self.window.mscolab.profile_action.trigger()
+        email_hash = hashlib.md5(self.window.mscolab.email.encode("utf-8").lower(), usedforsecurity=False).hexdigest()
+        cached = msui_constants.GRAVATAR_DIR_PATH / f"{email_hash}.png"
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (4, 4), color="red").save(cached)
+        before = cached.read_bytes()
+        png = io.BytesIO()
+        Image.new("RGB", (8, 8), color="cyan").save(png, format="PNG")
+        response = mock.Mock(content=png.getvalue())
+        get = mock.Mock(return_value=response)
+        if outcome == "not found":
+            response.raise_for_status.side_effect = requests.exceptions.HTTPError("404 Not Found")
+        elif outcome == "timeout":
+            get.side_effect = requests.exceptions.ConnectTimeout()
+        elif outcome == "no image":
+            response.content = b"<html>proxy page</html>"
+        elif outcome == "cmyk":
+            # PNG can't store CMYK; saving it as the Gravatar raised OSError
+            jpeg = io.BytesIO()
+            Image.new("CMYK", (8, 8)).save(jpeg, format="JPEG")
+            response.content = jpeg.getvalue()
+        elif outcome == "tiff":
+            # a format a Gravatar doesn't come in, not opened
+            tiff = io.BytesIO()
+            Image.new("RGB", (8, 8)).save(tiff, format="TIFF")
+            response.content = tiff.getvalue()
+        # "too large": PIL refuses an image with more than twice MAX_IMAGE_PIXELS (DecompressionBombError)
+        max_pixels = 10 if outcome == "too large" else Image.MAX_IMAGE_PIXELS
+        # "save fails": e.g. a full disk while the Gravatar is written
+        save = Image.Image.save
+        if outcome == "save fails":
+            save = mock.Mock(side_effect=OSError("No space left on device"))
+        # "chunk too large": e.g. a text chunk decompressing beyond MAX_TEXT_CHUNK raises ValueError in Pillow
+        image_open = Image.open
+        if outcome == "chunk too large":
+            image_open = mock.Mock(side_effect=ValueError("Decompressed data too large"))
+        elif outcome == "broken png":
+            # an IDAT chunk shorter than its data: Pillow then reads image data as the next chunk header
+            broken = bytearray(png.getvalue())
+            idat = broken.index(b"IDAT") - 4
+            broken[idat:idat + 4] = (1).to_bytes(4, "big")
+            response.content = bytes(broken)
+            with pytest.raises(SyntaxError):
+                Image.open(io.BytesIO(response.content)).load()
+        with mock.patch.object(mscolab.requests, "get", get), mock.patch("mslib.msui.mscolab.show_popup") as popup, \
+                mock.patch.object(Image, "MAX_IMAGE_PIXELS", max_pixels), \
+                mock.patch.object(Image.Image, "save", save), mock.patch.object(Image, "open", image_open):
+            self.window.mscolab.fetch_gravatar(refresh=True)
+        get.assert_called_once()
+        assert get.call_args.kwargs["timeout"] == tuple(config_loader(dataset="MSCOLAB_timeout"))
+        popup.assert_called_once()
+        assert popup.call_args.args[2].startswith(message)
+        if outcome in ("ok", "cmyk"):
+            assert Image.open(cached).size == (8, 8)
+        else:
+            # a failed refresh keeps the cached Gravatar, also for an answer that isn't an image or a failed write
+            assert cached.read_bytes() == before
+        # no temporary file is left
+        assert [path.name for path in cached.parent.iterdir()] == [cached.name]
 
     def test_upload_and_fetch_profile_image(self, qtbot, tmp_path):
         self._connect_to_mscolab(qtbot)

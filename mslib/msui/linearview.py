@@ -117,7 +117,7 @@ class MSUILinearViewWindow(MSUIMplViewWindow, ui.Ui_LinearWindow):
         # ==========================
         # ToDo review 2026 after EOL of Win 10 if we can use parent again
         if mainwindow is not None:
-            mainwindow.refresh_signal_connect.connect(self.refresh_signal_send.emit)
+            mainwindow.refresh_signal_connect.connect(self.refresh_signal_send)
 
         # Tool opener.
         self.cbTools.currentIndexChanged.connect(lambda ind: self.openTool(
@@ -151,7 +151,6 @@ class MSUILinearViewWindow(MSUIMplViewWindow, ui.Ui_LinearWindow):
                 # Open a WMS control widget.
                 title = "Web Service Plot Control"
                 widget = wms.LSecWMSControlWidget(
-                    default_WMS=config_loader(dataset="default_LSEC_WMS"),
                     waypoints_model=self.waypoints_model,
                     view=self.mpl.canvas,
                     wms_cache=config_loader(dataset="wms_cache"))
