@@ -27,7 +27,8 @@ jobs:
         cache: true
         environments: dev
     - name: Run tests
-      timeout-minutes: 40
+      # The full suite can exceed 40 minutes on the macOS runners.
+      timeout-minutes: ${{ startsWith(matrix.os, 'macos-') && 60 || 40 }}
       run: pixi run -e dev env QT_QPA_PLATFORM=offscreen pytest -v -n logical --durations=20 --cov=mslib tests
     - run: pixi run -e dev coverage xml
     - name: Send coverage to Coveralls (parallel)

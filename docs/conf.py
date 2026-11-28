@@ -72,34 +72,35 @@ if os.environ.get("GALLERY", "True") != "False":
     # a temporary directory of this build for the demodata and its mswms_settings.py, fresh each time, so the
     # user's ~/mss stays untouched; the gallery itself is written to docs/gallery
     demodata_dir = Path(tempfile.mkdtemp(prefix="mss-docs-"))
-    mswms_data_dir = demodata_dir / "testdata"
-    mswms_data_dir.mkdir()
+    try:
+        mswms_data_dir = demodata_dir / "testdata"
+        mswms_data_dir.mkdir()
 
-    examples = DataFiles(mswms_data_dir=mswms_data_dir, mswms_server_config_dir=demodata_dir)
-    examples.create_server_config(detailed_information=True)
-    examples.create_data()
+        examples = DataFiles(mswms_data_dir=mswms_data_dir, mswms_server_config_dir=demodata_dir)
+        examples.create_server_config(detailed_information=True)
+        examples.create_data()
 
-    sys.path.insert(0, str(demodata_dir))
+        sys.path.insert(0, str(demodata_dir))
 
-    import mslib.mswms.wms
-    import mslib.mswms.gallery_builder
+        import mslib.mswms.wms
+        import mslib.mswms.gallery_builder
 
-    # Generate template plots
-    from docs.gallery.plot_examples import HS_template, VS_template
-    from mslib.mswms.mpl_lsec_styles import LS_DefaultStyle
-    dataset = [next(iter(mslib.mswms.wms.mswms_settings.data))]
-    mslib.mswms.wms.mswms_settings.register_horizontal_layers = [(HS_template.HS_Template, dataset)]
-    mslib.mswms.wms.mswms_settings.register_vertical_layers = [(VS_template.VS_Template, dataset)]
-    mslib.mswms.wms.mswms_settings.register_linear_layers = [(LS_DefaultStyle, dataset)]
-    mslib.mswms.wms.server.__init__()
-    mslib.mswms.wms.server.generate_gallery(sphinx=True, create=True, clear=True, simple_naming=True)
-    importlib.reload(mslib.mswms.gallery_builder)
+        # Generate template plots
+        from docs.gallery.plot_examples import HS_template, VS_template
+        from mslib.mswms.mpl_lsec_styles import LS_DefaultStyle
+        dataset = [next(iter(mslib.mswms.wms.mswms_settings.data))]
+        mslib.mswms.wms.mswms_settings.register_horizontal_layers = [(HS_template.HS_Template, dataset)]
+        mslib.mswms.wms.mswms_settings.register_vertical_layers = [(VS_template.VS_Template, dataset)]
+        mslib.mswms.wms.mswms_settings.register_linear_layers = [(LS_DefaultStyle, dataset)]
+        mslib.mswms.wms.server.__init__()
+        mslib.mswms.wms.server.generate_gallery(sphinx=True, create=True, clear=True, simple_naming=True)
+        importlib.reload(mslib.mswms.gallery_builder)
 
-    # Generate all other plots
-    mslib.mswms.wms.server.generate_gallery(sphinx=True, generate_code=True, all_plots=True, levels="3,4,200,300",
-                                            vtimes="2012-10-18T00:00:00,2012-10-19T00:00:00")
-    # only the temporary demodata, not needed after the gallery was generated
-    shutil.rmtree(demodata_dir, ignore_errors=True)
+        # Generate all other plots
+        mslib.mswms.wms.server.generate_gallery(sphinx=True, generate_code=True, all_plots=True, levels="3,4,200,300",
+                                                vtimes="2012-10-18T00:00:00,2012-10-19T00:00:00")
+    finally:
+        shutil.rmtree(demodata_dir, ignore_errors=True)
 
 
 on_rtd = os.environ.get('READTHEDOCS') == 'True'
