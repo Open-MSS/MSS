@@ -323,6 +323,8 @@ class MSUITopViewWindow(MSUIMplViewWindow, ui.Ui_TopViewWindow):
         Slot that handles update of active flighttrack variable.
         """
         self.active_flighttrack = active_flighttrack
+        # a dock opened later must not take the operation that was active before
+        self.active_op_id = None
         self.signal_activate_flighttrack1.emit(active_flighttrack)
 
     @QtCore.pyqtSlot(int)

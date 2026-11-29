@@ -326,8 +326,8 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         """
         wp_model = self.listFlightTracks.item(start).flighttrack_model
         self.create_list_item(wp_model)
-        if self.mscolab_server_url is not None:
-            self.operations.deactivate_all_operations()
+        # The operations aren't deactivated here: this runs in a worker thread, and msui activates a new flight
+        # track, which reaches get_active, or keeps the active operation.
         self.activate_flighttrack()
 
     @QtCore.pyqtSlot(tuple)
@@ -355,12 +355,17 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
 
     @QtCore.pyqtSlot(int)
     def update_op_id(self, op_id):
+        # also activated by Enter or a new or unarchived operation, not only by a double-click
+        self.deactivate_all_flighttracks()
         self.operations.get_op_id(op_id)
 
     @QtCore.pyqtSlot(ft.WaypointsTableModel)
     def get_active(self, active_flighttrack):
         self.update_last_flighttrack()
         self.active_flight_track = active_flighttrack
+        # also activated by Enter or after the active operation went away, not only by a double-click
+        if self.operations is not None:
+            self.operations.deactivate_all_operations()
         self.activate_flighttrack()
 
     def save_waypoint_model_data(self, wp_model, listWidget):
@@ -614,7 +619,8 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         """
         Update waypoint model for most recently activated flighttrack in dict_flighttrack.
         """
-        if self.active_flight_track is not None:
+        # not listed yet while the dock is being set up
+        if self.active_flight_track in self.dict_flighttrack:
             self.save_waypoint_model_data(
                 self.active_flight_track,
                 self.list_flighttrack)  # Before activating new flighttrack, update waypoints of previous flighttrack
@@ -649,7 +655,7 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         self.update_line_properties_state()
         self.flagop()
         if self.operations is not None:
-            self.operations.set_flag()
+            self.operations.draw_inactive_operations()
 
     def update_line_properties_state(self):
         """
@@ -711,6 +717,8 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         """
         Remove all flighttrack patches from topview canvas and make flighttracks userCheckable.
         """
+        # it is drawn as an inactive flight track, with its latest changes
+        self.update_last_flighttrack()
         for index in range(self.list_flighttrack.count()):
             listItem = self.list_flighttrack.item(index)
 
@@ -781,10 +789,6 @@ class MultipleFlightpathOperations:
         self.list_operation_track = list_operation_track
         self.listOperationsMSC = listOperationsMSC
 
-        self.operation_added = False
-        self.operation_activated = False
-        self.color_change = False
-
         # Load operations from wps server
         server_operations = self.get_wps_from_server()
         sorted_server_operations = sorted(server_operations, key=lambda op: op.path)
@@ -796,19 +800,13 @@ class MultipleFlightpathOperations:
             wp_model.name = operations.path
             self.create_operation(op_id, wp_model)
 
-        # This needs to be done after operations are loaded
-        # Connect signals and slots; set_flag wasn't connected yet to consume the flag
-        self.operation_added = False
-        self.list_operation_track.itemChanged.connect(self.set_flag)
+        # The dock changes its items only with the list's signals blocked, so itemChanged is always a check
+        # by the user (#3334).
+        self.list_operation_track.itemChanged.connect(self.item_changed)
         self.parent.cbSlectAll2.stateChanged.connect(self.selectAll)
 
-    def set_flag(self):
-        if self.operation_added:
-            self.operation_added = False
-        elif self.color_change:
-            self.color_change = False
-        else:
-            self.draw_inactive_operations()
+    def item_changed(self):
+        self.draw_inactive_operations()
 
     def get_wps_from_server(self):
         operations = []
@@ -857,17 +855,12 @@ class MultipleFlightpathOperations:
 
         self.save_operation_data(op_id, wp_model)
 
-        listItem = QMscolabOperationsListWidgetItem(wp_model, op_id, self.list_operation_track)
-        listItem.setFlags(QtCore.Qt.ItemIsSelectable | QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsUserCheckable)
-
-        if not self.operation_added:
-            self.operation_added = True
-        listItem.setCheckState(QtCore.Qt.Unchecked)
-        if not self.operation_added:
-            self.operation_added = True
-
-        # Show operations color icon
-        listItem.setIcon(self.show_color_icon(self.get_color(op_id)))
+        with QtCore.QSignalBlocker(self.list_operation_track):
+            listItem = QMscolabOperationsListWidgetItem(wp_model, op_id, self.list_operation_track)
+            listItem.setFlags(QtCore.Qt.ItemIsSelectable | QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsUserCheckable)
+            listItem.setCheckState(QtCore.Qt.Unchecked)
+            # Show operations color icon
+            listItem.setIcon(self.show_color_icon(self.get_color(op_id)))
         self.update_operation_legend()
 
         return listItem
@@ -876,30 +869,26 @@ class MultipleFlightpathOperations:
         """
         Activate Mscolab Operation
         """
-        # disconnect itemChanged during activation loop
-        self.list_operation_track.itemChanged.disconnect(self.set_flag)
         font = QtGui.QFont()
-        for i in range(self.list_operation_track.count()):
-            listItem = self.list_operation_track.item(i)
-            if self.active_op_id == listItem.op_id:  # active operation
-                listItem.setIcon(self.show_color_icon(self.parent.color))
-                font.setBold(True)
-                if self.dict_operations[listItem.op_id]["patch"] is not None:
-                    self.dict_operations[listItem.op_id]["patch"].remove()
-                if listItem.checkState() == QtCore.Qt.Unchecked:
-                    listItem.setCheckState(QtCore.Qt.Checked)
-                    self.set_activate_flag()
-                listItem.setFlags(listItem.flags() & ~QtCore.Qt.ItemIsUserCheckable)  # make activated track uncheckable
-            else:
-                listItem.setIcon(self.show_color_icon(self.get_color(listItem.op_id)))
-                font.setBold(False)
-                listItem.setFlags(listItem.flags() | QtCore.Qt.ItemIsUserCheckable)
-            self.set_activate_flag()
-            listItem.setFont(font)
-        # connect itemChanged after everything setup, otherwise it will be triggered on each entry
-        self.list_operation_track.itemChanged.connect(self.set_flag)
+        with QtCore.QSignalBlocker(self.list_operation_track):
+            for i in range(self.list_operation_track.count()):
+                listItem = self.list_operation_track.item(i)
+                if self.active_op_id == listItem.op_id:  # active operation
+                    listItem.setIcon(self.show_color_icon(self.parent.color))
+                    font.setBold(True)
+                    if self.dict_operations[listItem.op_id]["patch"] is not None:
+                        self.dict_operations[listItem.op_id]["patch"].remove()
+                    if listItem.checkState() == QtCore.Qt.Unchecked:
+                        listItem.setCheckState(QtCore.Qt.Checked)
+                    # make activated track uncheckable
+                    listItem.setFlags(listItem.flags() & ~QtCore.Qt.ItemIsUserCheckable)
+                else:
+                    listItem.setIcon(self.show_color_icon(self.get_color(listItem.op_id)))
+                    font.setBold(False)
+                    listItem.setFlags(listItem.flags() | QtCore.Qt.ItemIsUserCheckable)
+                listItem.setFont(font)
         self.update_line_properties_state()
-        self.set_flag()
+        self.draw_inactive_operations()
         self.parent.flagop()
 
     def update_line_properties_state(self):
@@ -923,8 +912,11 @@ class MultipleFlightpathOperations:
                 "Status: You can change line attributes of the active flighttrack through options only.")
 
     def save_last_used_operation(self, op_id):
-        if self.active_op_id is not None:
-            self.save_operation_data(op_id, self.load_wps_from_server(self.active_op_id))
+        # msui can activate operations the dock doesn't list, e.g. one the main list got later or an unarchived one
+        if op_id in self.dict_operations:
+            wp_model = self.load_wps_from_server(op_id)
+            if wp_model is not None:
+                self.save_operation_data(op_id, wp_model)
 
     def draw_inactive_operations(self):
         """
@@ -977,41 +969,35 @@ class MultipleFlightpathOperations:
         """
         Slot to remove operation.
         """
-        self.list_operation_track.itemChanged.disconnect(self.set_flag)
         for index in range(self.list_operation_track.count()):
-            if self.list_operation_track.item(index).op_id == op_id:
+            listItem = self.list_operation_track.item(index)
+            if listItem.op_id == op_id:
                 if self.dict_operations[op_id]["patch"] is not None:
                     self.dict_operations[op_id]["patch"].remove()
                 del self.dict_operations[op_id]
+                self.parent.flightpath_dict.pop(listItem.flighttrack_model.name, None)
+                # takeItem emits no itemChanged
                 self.list_operation_track.takeItem(index)
                 if op_id == self.active_op_id:
                     self.active_op_id = None
+                self.update_operation_legend()
                 break
-        self.list_operation_track.itemChanged.connect(self.set_flag)
-
-    def set_activate_flag(self):
-        if not self.operation_activated:
-            self.operation_activated = True
 
     def deactivate_all_operations(self):
         """
         Removes all operations patches from topview canvas and make flighttracks userCheckable
         """
-        for index in range(self.list_operation_track.count()):
-            listItem = self.list_operation_track.item(index)
-
-            self.parent.set_listControl(False, True)
-
-            self.set_activate_flag()
-            listItem.setFlags(listItem.flags() | QtCore.Qt.ItemIsUserCheckable)
-            listItem.setIcon(self.show_color_icon(self.get_color(listItem.op_id)))
-
-            # if listItem.op_id == self.active_op_id:
-            self.set_activate_flag()
-            font = QtGui.QFont()
-            font.setBold(False)
-            listItem.setFont(font)
-
+        # it is drawn as an inactive operation, with its latest changes
+        self.save_last_used_operation(self.active_op_id)
+        self.parent.set_listControl(False, True)
+        with QtCore.QSignalBlocker(self.list_operation_track):
+            for index in range(self.list_operation_track.count()):
+                listItem = self.list_operation_track.item(index)
+                listItem.setFlags(listItem.flags() | QtCore.Qt.ItemIsUserCheckable)
+                listItem.setIcon(self.show_color_icon(self.get_color(listItem.op_id)))
+                font = QtGui.QFont()
+                font.setBold(False)
+                listItem.setFont(font)
         self.active_op_id = None
 
     def selectAll(self, state):
@@ -1044,10 +1030,11 @@ class MultipleFlightpathOperations:
                 self.parent.labelStatus.setText("Status: Check Mark the flighttrack to change its color.")
 
     def apply_color(self, op_id, color):
-        if color.isValid():
+        # the dialog isn't modal, the operation may have been removed meanwhile
+        if color.isValid() and op_id in self.dict_operations:
             self.dict_operations[op_id]["color"] = color.getRgbF()
-            self.color_change = True
-            self.list_operation_track.currentItem().setIcon(self.show_color_icon(self.get_color(op_id)))
+            with QtCore.QSignalBlocker(self.list_operation_track):
+                self.list_operation_track.currentItem().setIcon(self.show_color_icon(self.get_color(op_id)))
             self.dict_operations[op_id]["patch"].update(
                 color=self.dict_operations[op_id]["color"],
                 linewidth=self.dict_operations[op_id]["linewidth"])
@@ -1067,13 +1054,18 @@ class MultipleFlightpathOperations:
 
     def ft_color_update(self, color):
         self.color = color
+        # msui can activate operations the dock doesn't list
+        if self.active_op_id not in self.dict_operations:
+            return
         self.dict_operations[self.active_op_id]["color"] = color
 
         for index in range(self.list_operation_track.count()):
             if self.list_operation_track.item(index).op_id == self.active_op_id:
-                self.list_operation_track.item(index).setIcon(
-                    self.show_color_icon(self.get_color(self.active_op_id)))
+                with QtCore.QSignalBlocker(self.list_operation_track):
+                    self.list_operation_track.item(index).setIcon(
+                        self.show_color_icon(self.get_color(self.active_op_id)))
                 break
+        self.update_operation_legend()
 
     def logout_mscolab(self):
         a = self.list_operation_track.count() - 1
@@ -1093,7 +1085,7 @@ class MultipleFlightpathOperations:
         self.parent.labelStatus.setText("Status: Select a flighttrack/operation")
 
         # its own connections only (#3339)
-        self.list_operation_track.itemChanged.disconnect(self.set_flag)
+        self.list_operation_track.itemChanged.disconnect(self.item_changed)
         self.parent.cbSlectAll2.stateChanged.disconnect(self.selectAll)
         self.mscolab_server_url = None
         self.token = None

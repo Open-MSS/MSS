@@ -1119,6 +1119,243 @@ class Test_Mscolab:
         assert drawn.call_count == 1
         assert dock.operations.dict_operations[second.op_id]["patch"] is not None
 
+    @staticmethod
+    def _count_operation_draws():
+        draw = mf.MultipleFlightpathOperations.draw_inactive_operations
+        return mock.patch.object(mf.MultipleFlightpathOperations, "draw_inactive_operations", autospec=True,
+                                 side_effect=draw)
+
+    def test_multiple_flightpath_dock_adding_an_operation_doesnt_redraw(self, qtbot):
+        """
+        Programmatic changes of the dock's operation list went through itemChanged like a user's check, and
+        flags told them apart (#3334); adding an operation redrew the dock, only a user's check redraws, once
+        """
+        self._add_operation_for_user("second")
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        self._add_operation_for_user("third")
+        third = self.window.mscolab.get_op_id("third")
+        with self._count_operation_draws() as drawn:
+            self.window.signal_render_new_permission.emit(third, "third")
+            assert third in self._dock_operations(topview)
+            assert drawn.call_count == 0
+            self._dock_operations(topview)[self.window.mscolab.get_op_id("second")].setCheckState(QtCore.Qt.Checked)
+            assert drawn.call_count == 1
+
+    def _activate(self, list_widget, index, activation):
+        if activation == "enter":
+            self.window.activateWindow()
+            list_widget.setCurrentRow(index)
+            QtTest.QTest.keyClick(list_widget, QtCore.Qt.Key_Return)
+        elif list_widget is self.window.listOperationsMSC:
+            self._activate_operation_at_index(index)
+        else:
+            self._activate_flight_track_at_index(index)
+
+    @pytest.mark.parametrize("activation", ["double-click", "enter"])
+    def test_multiple_flightpath_dock_follows_an_activated_local_flight_track(self, qtbot, activation):
+        """
+        Activating a local flight track with Enter, not by double-click, left the operation active in the multiple
+        flightpath dock and in the top view (#3351 review)
+        """
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        old_op_id = dock.operations.active_op_id
+        assert old_op_id is not None
+        self._activate(self.window.listFlightTracks, 0, activation)
+        assert self.window.local_active
+        assert topview.active_op_id is None
+        assert dock.operations.active_op_id is None
+        item = self._dock_operations(topview)[old_op_id]
+        assert not item.font().bold()
+        assert item.flags() & QtCore.Qt.ItemIsUserCheckable
+        assert dock.active_flight_track is self.window.active_flight_track
+
+    @pytest.mark.parametrize("activation", ["double-click", "enter"])
+    def test_multiple_flightpath_dock_follows_an_activated_operation(self, qtbot, activation):
+        """
+        Activating an operation with Enter, not by double-click, left the local flight track active in the multiple
+        flightpath dock (#3351 review)
+        """
+        self.window.create_new_flight_track()
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
+        self._login(qtbot, emailid=self.userdata[0], password=self.userdata[2])
+        self.window.actionTopView.trigger()
+        qtbot.wait_until(lambda: len(self.window.get_active_views()) == 1)
+        topview = self.window.listViews.item(0).window
+        topview.cbTools.currentIndexChanged.emit(6)
+        dock = topview.docks[5].widget()
+        local = dock.active_flight_track
+        assert local is not None
+        self._activate(self.window.listOperationsMSC, 0, activation)
+        assert dock.operations.active_op_id == self.window.mscolab.active_op_id
+        assert dock.active_flight_track is None
+        items = [dock.list_flighttrack.item(i) for i in range(dock.list_flighttrack.count())]
+        item = next(item for item in items if item.flighttrack_model is local)
+        assert not item.font().bold()
+        assert item.flags() & QtCore.Qt.ItemIsUserCheckable
+        # the next check of a local flight track draws it
+        other = next(item for item in items if item.flighttrack_model is not local)
+        draw = mf.MultipleFlightpathControlWidget.drawInactiveFlighttracks
+        with mock.patch.object(mf.MultipleFlightpathControlWidget, "drawInactiveFlighttracks", autospec=True,
+                               side_effect=draw) as drawn:
+            other.setCheckState(QtCore.Qt.Checked)
+        assert drawn.call_count == 1
+
+    def test_multiple_flightpath_dock_opened_after_switching_to_a_local_flight_track(self, qtbot):
+        """
+        The top view kept the operation that was active before a local flight track: a multiple flightpath dock
+        opened afterwards deactivated the local flight track (#3356 review)
+        """
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
+        self._login(qtbot, emailid=self.userdata[0], password=self.userdata[2])
+        self._activate_operation_at_index(0)
+        self.window.actionTopView.trigger()
+        qtbot.wait_until(lambda: len(self.window.get_active_views()) == 1)
+        topview = self.window.listViews.item(0).window
+        self._activate_flight_track_at_index(0)
+        assert self.window.local_active
+        topview.cbTools.currentIndexChanged.emit(6)
+        dock = topview.docks[5].widget()
+        assert dock.operations.active_op_id is None
+        assert dock.active_flight_track is self.window.active_flight_track
+        bold = [dock.list_flighttrack.item(i).flighttrack_model for i in range(dock.list_flighttrack.count())
+                if dock.list_flighttrack.item(i).font().bold()]
+        assert bold == [self.window.active_flight_track]
+
+    def test_multiple_flightpath_dock_removed_operation_leaves_the_legend(self, qtbot):
+        """A removed operation stayed in the top view's legend (#3356 review)"""
+        self._add_operation_for_user("second")
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        op_id = self.window.mscolab.get_op_id("second")
+        self._dock_operations(topview)[op_id].setCheckState(QtCore.Qt.Checked)
+        assert "second" in dock.flightpath_dict
+        self.window.signal_permission_revoked.emit(op_id)
+        assert "second" not in dock.flightpath_dict
+
+    def test_multiple_flightpath_dock_with_an_active_operation_it_doesnt_list(self, qtbot):
+        """
+        After msui activated an operation the dock doesn't list, e.g. one the main list got later or an unarchived
+        one, the next activation raised KeyError in the dock (#3356 review)
+        """
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        self._add_operation_for_user("third")
+        self.window.mscolab.reload_operations()
+        third = self.window.mscolab.get_op_id("third")
+        assert third not in self._dock_operations(topview)
+        msc_list = self.window.listOperationsMSC
+
+        def index(op_id):
+            return next(i for i in range(msc_list.count()) if msc_list.item(i).op_id == op_id)
+        europe = self.window.mscolab.get_op_id(self.operation_name)
+        self._activate_operation_at_index(index(third))
+        assert dock.operations.active_op_id == third
+        # a KeyError in a slot, which pytest-qt reports as a failure
+        self._activate_operation_at_index(index(europe))
+        assert dock.operations.active_op_id == europe
+
+    def test_multiple_flightpath_dock_drops_a_deleted_operation_the_main_list_doesnt_show(self, qtbot):
+        """
+        Another user's deletion of an operation reached the dock only if the main list showed it, not e.g. after
+        a category filter (#3356 review)
+        """
+        from mslib.mscolab.models import Operation, db
+        self._add_operation_for_user("second")
+        with self.app.app_context():
+            Operation.query.filter_by(path="second").first().category = "other"
+            db.session.commit()
+        modify_config_file({"MSCOLAB_category": "*ANY*"})
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        op_id = self.window.mscolab.get_op_id("second")
+        assert op_id in self._dock_operations(topview)
+        self.window.filterCategoryCb.setCurrentText("default")
+        msc_list = self.window.listOperationsMSC
+        qtbot.wait_until(lambda: all(msc_list.item(i).op_id != op_id for i in range(msc_list.count())))
+        with mock.patch("mslib.msui.mscolab.show_popup"):
+            self.window.mscolab.conn.signal_operation_deleted.emit(op_id)
+        assert op_id not in self._dock_operations(topview)
+
+    def test_multiple_flightpath_dock_ignores_a_colour_for_a_removed_operation(self, qtbot):
+        """The colour dialog stays open: a colour chosen after the operation was removed raised KeyError"""
+        from mslib.msui.utils.colordialog import CustomColorDialog
+        self._add_operation_for_user("second")
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        op_id = self.window.mscolab.get_op_id("second")
+        item = self._dock_operations(topview)[op_id]
+        item.setCheckState(QtCore.Qt.Checked)
+        dock.list_operation_track.setCurrentItem(item)
+        dock.operations.select_color()
+        dialog = dock.findChild(CustomColorDialog)
+        self.window.signal_permission_revoked.emit(op_id)
+        # a KeyError in a slot, which pytest-qt reports as a failure
+        dialog.color_selected.emit(QtGui.QColor("red"))
+        dialog.close()
+
+    @pytest.mark.parametrize("activation", ["double-click", "enter"])
+    def test_multiple_flightpath_dock_draws_the_last_local_flight_track_as_it_was(self, qtbot, activation):
+        """
+        After switching from a local flight track to an operation, the dock drew the flight track without the
+        changes made while it was active (#3356 review)
+        """
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
+        self._login(qtbot, emailid=self.userdata[0], password=self.userdata[2])
+        self.window.actionTopView.trigger()
+        qtbot.wait_until(lambda: len(self.window.get_active_views()) == 1)
+        topview = self.window.listViews.item(0).window
+        topview.cbTools.currentIndexChanged.emit(6)
+        dock = topview.docks[5].widget()
+        local = self.window.active_flight_track
+        local.insertRows(0, rows=1, waypoints=[Waypoint(10, 10, 0)])
+        self._activate(self.window.listOperationsMSC, 0, activation)
+        assert len(dock.dict_flighttrack[local]["wp_data"]) == len(local.all_waypoint_data())
+
+    @pytest.mark.parametrize("activation", ["double-click", "enter"])
+    def test_multiple_flightpath_dock_draws_the_last_operation_as_it_is(self, qtbot, activation):
+        """
+        After switching from an operation to a local flight track, the dock drew the operation with the waypoints
+        it had loaded at login (#3356 review)
+        """
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        op_id = dock.operations.active_op_id
+        current = WaypointsTableModel(waypoints=[Waypoint(0, 0, 0), Waypoint(10, 10, 0), Waypoint(20, 20, 0)])
+        with mock.patch.object(mf.MultipleFlightpathOperations, "load_wps_from_server", return_value=current):
+            self._activate(self.window.listFlightTracks, 0, activation)
+        assert len(dock.operations.dict_operations[op_id]["wp_data"]) == 3
+
+    def test_multiple_flightpath_dock_colour_of_an_active_operation_it_doesnt_list(self, qtbot):
+        """The colour of an active operation the dock doesn't list raised KeyError (#3356 review)"""
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        self._add_operation_for_user("third")
+        self.window.mscolab.reload_operations()
+        third = self.window.mscolab.get_op_id("third")
+        msc_list = self.window.listOperationsMSC
+        self._activate_operation_at_index(next(i for i in range(msc_list.count()) if msc_list.item(i).op_id == third))
+        assert dock.operations.active_op_id == third
+        dock.ft_vertices_color((1.0, 0.0, 0.0, 1.0))
+
+    def test_multiple_flightpath_dock_legend_follows_the_colour_of_the_active_operation(self, qtbot):
+        """The colour of the active operation, set in the top view's options, reaches the legend"""
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        dock.operations.ft_color_update((1.0, 0.0, 0.0, 1.0))
+        assert dock.flightpath_dict[self.operation_name][0] == (1.0, 0.0, 0.0, 1.0)
+
+    def test_multiple_flightpath_dock_adding_a_flight_track_after_logout(self, qtbot):
+        """Adding a local flight track after a logout raised in the dock's worker (#3356 review)"""
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        self.window.mscolab.logout()
+        qtbot.wait_until(lambda: self.window.usernameLabel.text() == "User")
+        with qtbot.wait_signal(dock.multipleflightrack_worker.finished):
+            self.window.create_new_flight_track()
+
     def test_marked_bold_only_in_multiple_flight_path_operations_for_active_operation(self, qtbot):
         """
         checks that when we use operations only the operations is bold marked not the flighttrack too
