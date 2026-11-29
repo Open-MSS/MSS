@@ -203,9 +203,6 @@ test-msui = "env QT_QPA_PLATFORM=offscreen pytest -v -n logical tests/_test_msui
 test = "env QT_QPA_PLATFORM=offscreen pytest -v -n logical --durations=20 tests"
 
 
-[feature.tutorials]
-platforms = ["win-64", "linux-64", "osx-64"]
-
 [feature.tutorials.dependencies]
 mouseinfo = "*"
 opencv = "*"
@@ -213,13 +210,10 @@ pyautogui = "*"
 pyscreeze = "*"
 python-mss = "*"
 
-[feature.tutorials.target.linux-64.dependencies]
+[feature.tutorials.target.linux.dependencies]
 # Clipboard CLI so type_localized can paste layout-independently on X11
 # (Wayland users additionally need wl-clipboard).
 xclip = "*"
-
-[feature.docs]
-platforms = ["win-64", "linux-64", "linux-aarch64", "osx-64"]
 
 [feature.docs.dependencies]
 sphinx = "*"
@@ -325,8 +319,6 @@ ignore = [
   { id = "CVE-2026-55467", package = "libcups", reason = "fixed in cups 2.4, conda-forge has 2.3.3 only; pulled in by qt-main", expired-at = "2027-02-28" },
   { id = "CVE-2026-55480", package = "libcups", reason = "fixed in cups 2.4, conda-forge has 2.3.3 only; pulled in by qt-main", expired-at = "2027-02-28" },
   { id = "CVE-2026-61702", package = "libcups", reason = "fixed in cups 2.4, conda-forge has 2.3.3 only; pulled in by qt-main", expired-at = "2027-02-28" },
-  { id = "CVE-2026-117610", package = "libexpat", reason = "fixed in expat 2.10.0, no conda-forge build yet", expired-at = "2027-02-28" },
-  { id = "CVE-2026-118370", package = "libexpat", reason = "fixed in expat 2.10.0, no conda-forge build yet", expired-at = "2027-02-28" },
   { id = "CVE-2026-88822", package = "openssl", reason = "fixed in the openssl 4.1 branch only, no 3.6 release with the fix yet", expired-at = "2027-02-28" },
   { id = "CVE-2026-88823", package = "openssl", reason = "fixed in the openssl 4.1 branch only, no 3.6 release with the fix yet", expired-at = "2027-02-28" },
   { id = "CVE-2026-95691", package = "openssl", reason = "fixed in the openssl 4.1 branch only, no 3.6 release with the fix yet", expired-at = "2027-02-28" },
@@ -355,7 +347,6 @@ ignore = [
   { id = "CVE-2026-87875", package = "libcups", reason = "fixed in cups 2.4, conda-forge has 2.3.3 only; pulled in by qt-main", expired-at = "2027-02-28" },
   { id = "CVE-2026-87876", package = "libcups", reason = "fixed in cups 2.4, conda-forge has 2.3.3 only; pulled in by qt-main", expired-at = "2027-02-28" },
   { id = "CVE-2026-105326", package = "libcups", reason = "fixed in cups 2.4, conda-forge has 2.3.3 only; pulled in by qt-main", expired-at = "2027-02-28" },
-  { id = "CVE-2026-128241", package = "libexpat", reason = "in xmlwf, the command line tool of expat, which MSS doesn't run; fixed in expat 2.11.0, no conda-forge build yet", expired-at = "2027-02-28" },
   { id = "CVE-2026-135736", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, no conda-forge build yet", expired-at = "2027-02-28" },
   { id = "CVE-2026-135742", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, no conda-forge build yet", expired-at = "2027-02-28" },
   { id = "CVE-2026-135743", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, no conda-forge build yet", expired-at = "2027-02-28" },
@@ -383,7 +374,6 @@ ignore = [
   { id = "CVE-2026-135718", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, no conda-forge build yet", expired-at = "2027-02-28" },
   { id = "CVE-2026-135731", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, no conda-forge build yet", expired-at = "2027-02-28" },
   { id = "CVE-2026-135721", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, no conda-forge build yet", expired-at = "2027-02-28" },
-  { id = "CVE-2026-135720", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, no conda-forge build yet", expired-at = "2027-02-28" },
   { id = "CVE-2026-135711", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, no conda-forge build yet", expired-at = "2027-02-28" },
   { id = "CVE-2026-135741", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, no conda-forge build yet", expired-at = "2027-02-28" },
   { id = "CVE-2026-135744", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, no conda-forge build yet", expired-at = "2027-02-28" },
@@ -399,11 +389,13 @@ ignore = [
   { id = "CVE-2026-135704", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, no conda-forge build yet", expired-at = "2027-02-28" },
   { id = "CVE-2026-135717", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, no conda-forge build yet", expired-at = "2027-02-28" },
   { id = "CVE-2026-135719", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, no conda-forge build yet", expired-at = "2027-02-28" },
+  { id = "CVE-2026-137908", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, conda-forge builds it with harfbuzz 15 (icu 79), but libxmlsec1 (xmlsec for pysaml2) exists for icu 78 only; on win-64 9.1 solves only with a headless opencv, and the screen recorder needs its windows", expired-at = "2027-02-28" },
+  { id = "CVE-2026-137909", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, conda-forge builds it with harfbuzz 15 (icu 79), but libxmlsec1 (xmlsec for pysaml2) exists for icu 78 only; on win-64 9.1 solves only with a headless opencv, and the screen recorder needs its windows", expired-at = "2027-02-28" },
+  { id = "CVE-2026-137910", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, conda-forge builds it with harfbuzz 15 (icu 79), but libxmlsec1 (xmlsec for pysaml2) exists for icu 78 only; on win-64 9.1 solves only with a headless opencv, and the screen recorder needs its windows", expired-at = "2027-02-28" },
+  { id = "CVE-2026-137911", package = "ffmpeg", reason = "tutorials environment only (opencv, for recording the tutorial videos), not part of msui or the servers; fixed in ffmpeg 9.1, conda-forge builds it with harfbuzz 15 (icu 79), but libxmlsec1 (xmlsec for pysaml2) exists for icu 78 only; on win-64 9.1 solves only with a headless opencv, and the screen recorder needs its windows", expired-at = "2027-02-28" },
   { id = "OSV-2026-564", package = "libjxl", reason = "tutorials environment only (opencv), not part of msui or the servers; fixed in libjxl 0.13.0, no conda-forge build yet", expired-at = "2027-02-28" },
   { id = "OSV-2026-711", package = "libjxl", reason = "tutorials environment only (opencv), not part of msui or the servers; fixed in libjxl 0.13.0, no conda-forge build yet", expired-at = "2027-02-28" },
-  { id = "OSV-2026-1299", package = "openexr", reason = "tutorials environment only (opencv), not part of msui or the servers; fixed in openexr 3.5.4, no conda-forge build yet", expired-at = "2027-02-28" },
-  { id = "OSV-2026-1371", package = "openexr", reason = "tutorials environment only (opencv), not part of msui or the servers; fixed in openexr 3.5.4, no conda-forge build yet", expired-at = "2027-02-28" },
-  { id = "OSV-2026-1517", package = "openexr", reason = "tutorials environment only (opencv), not part of msui or the servers; fixed in openexr 3.5.4, no conda-forge build yet", expired-at = "2027-02-28" },
+  { id = "CVE-2026-137070", package = "geos", reason = "fixed in GEOS 3.15.1, conda-forge has it, but basemap and shapely are not built against it yet (they pin geos 3.13.x/3.14.x)", expired-at = "2027-02-28" },
 ]
 # The critical and high vulnerabilities without any fixed release (sec-report.md), each with the reason why it
 # doesn't reach MSS. The rules apply to all environments, so each reason covers the servers and msui. As long as
@@ -420,15 +412,12 @@ ignore-until-fixed = [
   { id = "CVE-2026-3442", package = "ld_impl_linux-64", reason = "the binutils linker, a build tool, not used at runtime", expired-at = "2027-02-28" },
   { id = "CVE-2026-3441", package = "ld_impl_linux-aarch64", reason = "the binutils linker, a build tool, not used at runtime", expired-at = "2027-02-28" },
   { id = "CVE-2026-3442", package = "ld_impl_linux-aarch64", reason = "the binutils linker, a build tool, not used at runtime", expired-at = "2027-02-28" },
-  { id = "CVE-2026-113351", package = "libexpat", reason = "DoS via XML_ParserReset; Python's pyexpat never calls XML_ParserReset, it creates a new parser per document", expired-at = "2027-02-28" },
-  { id = "CVE-2026-115506", package = "libexpat", reason = "billion laughs; XML from outside is parsed with defusedxml, which refuses entity declarations: flight tracks (mslib/utils/verify_waypoint_data.py) and SAML messages (pysaml2, mscolab and msidp)", expired-at = "2027-02-28" },
   { id = "CVE-2025-14932", package = "libnetcdf", reason = "crafted HDF5/netCDF files; MSWMS opens only the data files its operator configures, MSColab opens none, msui only files its user chooses (operators: trusted data sources only)", expired-at = "2027-02-28" },
   { id = "CVE-2025-14933", package = "libnetcdf", reason = "crafted HDF5/netCDF files; MSWMS opens only the data files its operator configures, MSColab opens none, msui only files its user chooses (operators: trusted data sources only)", expired-at = "2027-02-28" },
   { id = "CVE-2025-14934", package = "libnetcdf", reason = "crafted HDF5/netCDF files; MSWMS opens only the data files its operator configures, MSColab opens none, msui only files its user chooses (operators: trusted data sources only)", expired-at = "2027-02-28" },
   { id = "CVE-2025-14935", package = "libnetcdf", reason = "crafted HDF5/netCDF files; MSWMS opens only the data files its operator configures, MSColab opens none, msui only files its user chooses (operators: trusted data sources only)", expired-at = "2027-02-28" },
   { id = "CVE-2025-14936", package = "libnetcdf", reason = "crafted HDF5/netCDF files; MSWMS opens only the data files its operator configures, MSColab opens none, msui only files its user chooses (operators: trusted data sources only)", expired-at = "2027-02-28" },
   { id = "CVE-2026-86095", package = "libnetcdf", reason = "crafted HDF5/netCDF files; MSWMS opens only the data files its operator configures, MSColab opens none, msui only files its user chooses (operators: trusted data sources only)", expired-at = "2027-02-28" },
-  { id = "CVE-2019-17455", package = "libntlm", reason = "linux-aarch64 build only; via libpq -> openldap -> cyrus-sasl (psycopg in mscolab, Qt's QPSQL plugin in msui), only for LDAP with SASL NTLM; MSColab authenticates to PostgreSQL by password, msui never loads QPSQL", expired-at = "2027-02-28" },
   { id = "CVE-2026-119586", package = "libsqlite", reason = "command injection in the sqlite3 CLI (.recover); MSS uses the library, not the CLI", expired-at = "2027-02-28" },
   { id = "CVE-2025-15661", package = "libssh2", reason = "pulled in by libcurl (netCDF/HDF5, PROJ, git); only runs for scp:// or sftp:// URLs: MSWMS and msui read local or http(s) data, MSColab's git repositories are local without remotes", expired-at = "2027-02-28" },
   { id = "CVE-2026-55199", package = "libssh2", reason = "pulled in by libcurl (netCDF/HDF5, PROJ, git); only runs for scp:// or sftp:// URLs: MSWMS and msui read local or http(s) data, MSColab's git repositories are local without remotes", expired-at = "2027-02-28" },
