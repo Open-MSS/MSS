@@ -1847,50 +1847,133 @@ class Test_Mscolab:
         assert initial_pixmap != fetched_pixmap
         assert uploaded_pixmap == fetched_pixmap
 
-    def _upload_image_from_profile(self, qtbot, tmp_path, image_format, suffix, fetch_fails=False):
+    def _upload_image_from_profile(self, qtbot, tmp_path, image_format="PNG", file_name="avatar.png",
+                                   request_get=None, request_post=None, guess_type=None):
         self._connect_to_mscolab(qtbot)
         modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
         self._login(qtbot, self.userdata[0], self.userdata[2])
         self.window.mscolab.profile_action.trigger()
-        image_path = tmp_path / f"avatar.{suffix}"
+        image_path = tmp_path / file_name
         Image.new("RGB", (64, 64), color="cyan").save(image_path, format=image_format)
         initial_pixmap = self.window.mscolab.profile_dialog.gravatarLabel.pixmap().toImage()
-        # e.g. a server on Windows before 12.0.0, which answers fetch_profile_image with 404
-        fetch = mock.patch.object(self.window.mscolab.conn, "request_get", side_effect=mscolab.MSColabConnectionError)
+        conn = self.window.mscolab.conn
+        patches = [mock.patch.object(conn, name, **kwargs) for name, kwargs in
+                   (("request_get", request_get), ("request_post", request_post)) if kwargs is not None]
+        if guess_type is not None:
+            # e.g. a Windows registry that maps .png to image/x-png
+            patches.append(mock.patch("mimetypes.guess_type", return_value=guess_type))
         with mock.patch("PyQt5.QtWidgets.QFileDialog.getOpenFileName", return_value=(str(image_path), "")), \
                 mock.patch.object(QtWidgets.QMessageBox, "information") as information, \
                 mock.patch.object(QtWidgets.QMessageBox, "critical") as critical, \
                 mock.patch("mslib.msui.mscolab.show_popup") as popup, \
-                mock.patch.object(mscolab.requests, "get") as gravatar_get, \
-                (fetch if fetch_fails else mock.MagicMock()):
+                mock.patch.object(mscolab.requests, "get") as gravatar_get:
             # gravatar.com answers 404 for an address without a Gravatar
             gravatar_get.return_value.raise_for_status.side_effect = requests.exceptions.HTTPError("404 Not Found")
-            self.window.mscolab.upload_image()
+            for patch in patches:
+                patch.start()
+            try:
+                self.window.mscolab.upload_image()
+            finally:
+                for patch in patches:
+                    patch.stop()
         return initial_pixmap, information, critical, popup, gravatar_get
+
+    def _shown_profile_image(self):
+        return self.window.mscolab.profile_dialog.gravatarLabel.pixmap().toImage()
+
+    def _shows_uploaded_image(self):
+        # cyan, up to the losses of e.g. WEBP
+        color = self._shown_profile_image().pixelColor(32, 32)
+        return color.red() <= 8 and color.green() >= 247 and color.blue() >= 247
 
     def test_uploaded_image_shown_without_gravatar(self, qtbot, tmp_path):
         """
         A server on Windows before 12.0.0 doesn't return the uploaded image (#3403): fetching it back after the upload
         fell back to the Gravatar and showed "Gravatar not found" instead of the uploaded image
         """
+        # such a server answers fetch_profile_image with 404
         initial_pixmap, information, critical, popup, gravatar_get = self._upload_image_from_profile(
-            qtbot, tmp_path, "PNG", "png", fetch_fails=True)
+            qtbot, tmp_path, request_get={"side_effect": mscolab.MSColabConnectionError})
         information.assert_called_once()
         critical.assert_not_called()
         popup.assert_not_called()
         gravatar_get.assert_not_called()
-        shown = self.window.mscolab.profile_dialog.gravatarLabel.pixmap().toImage()
-        assert shown != initial_pixmap
-        assert shown.pixelColor(32, 32) == QtGui.QColor("cyan")
+        assert self._shown_profile_image() != initial_pixmap
+        assert self._shows_uploaded_image()
+
+    @pytest.mark.parametrize("image_format, file_name, guess_type", [
+        # mimetypes gives no type for a name without an extension
+        ("PNG", "avatar", None),
+        # on Windows mimetypes reads the registry, Pillow can't save the format X-PNG
+        ("PNG", "avatar.png", ("image/x-png", None)),
+        ("BMP", "avatar.bmp", None),
+        ("WEBP", "avatar.webp", None),
+    ])
+    def test_uploaded_image_format_from_its_content(self, qtbot, tmp_path, image_format, file_name, guess_type):
+        """The format was taken from the MIME type of the file name, which raised for these"""
+        initial_pixmap, information, critical, popup, gravatar_get = self._upload_image_from_profile(
+            qtbot, tmp_path, image_format, file_name, guess_type=guess_type)
+        information.assert_called_once()
+        critical.assert_not_called()
+        assert self._shows_uploaded_image()
+
+    def test_upload_offers_the_formats_of_the_server(self, qtbot, tmp_path):
+        """The file dialog offered *.bpm instead of *.bmp, and no *.webp"""
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
+        self._login(qtbot, self.userdata[0], self.userdata[2])
+        self.window.mscolab.profile_action.trigger()
+        with mock.patch("PyQt5.QtWidgets.QFileDialog.getOpenFileName", return_value=("", "")) as dialog:
+            self.window.mscolab.upload_image()
+        offered = dialog.call_args.args[3]
+        for ext in ("png", "jpg", "jpeg", "gif", "bmp", "webp"):
+            assert f"*.{ext}" in offered
+        assert "*.bpm" not in offered
+
+    def test_image_of_other_format_not_uploaded(self, qtbot, tmp_path):
+        """The server refuses e.g. TIFF; it is refused before the upload"""
+        initial_pixmap, information, critical, popup, gravatar_get = self._upload_image_from_profile(
+            qtbot, tmp_path, "TIFF", "avatar.tiff", request_post={"side_effect": AssertionError("uploaded")})
+        information.assert_not_called()
+        critical.assert_called_once()
+        assert "not TIFF" in critical.call_args.args[2]
+        assert self._shown_profile_image() == initial_pixmap
 
     def test_refused_image_not_shown(self, qtbot, tmp_path):
-        """An image the server refuses was shown in the profile all the same"""
+        """An image the server refused was shown in the profile all the same"""
+        refused = mock.Mock(status_code=400, content=b'{"message": "Invalid file type"}',
+                            text='{"message": "Invalid file type"}')
+        refused.json.return_value = {"message": "Invalid file type"}
         initial_pixmap, information, critical, popup, gravatar_get = self._upload_image_from_profile(
-            qtbot, tmp_path, "TIFF", "tiff")
+            qtbot, tmp_path, request_post={"return_value": refused})
         information.assert_not_called()
         critical.assert_called_once()
         assert "Invalid file type" in critical.call_args.args[2]
-        assert self.window.mscolab.profile_dialog.gravatarLabel.pixmap().toImage() == initial_pixmap
+        assert self._shown_profile_image() == initial_pixmap
+
+    def test_upload_with_expired_session(self, qtbot, tmp_path):
+        """
+        The server answers a rejected token with HTTP 200 and "False": msui showed the image and "Image uploaded
+        successfully", though nothing was stored
+        """
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
+        self._login(qtbot, self.userdata[0], self.userdata[2])
+        self.window.mscolab.profile_action.trigger()
+        # e.g. from another msui
+        self.window.mscolab.conn.request_post(endpoints.LOGOUT_EVERYWHERE)
+        image_path = tmp_path / "avatar.png"
+        Image.new("RGB", (64, 64), color="cyan").save(image_path)
+        with mock.patch("PyQt5.QtWidgets.QFileDialog.getOpenFileName", return_value=(str(image_path), "")), \
+                mock.patch.object(QtWidgets.QMessageBox, "information") as information, \
+                mock.patch("mslib.msui.mscolab.show_popup") as popup, \
+                mock.patch.object(mscolab.requests, "get") as gravatar_get:
+            gravatar_get.return_value.raise_for_status.side_effect = requests.exceptions.HTTPError("404 Not Found")
+            self.window.mscolab.upload_image()
+        information.assert_not_called()
+        popup.assert_called_once()
+        assert "Session expired" in popup.call_args.args[2]
+        assert self.window.mscolab.conn is None
 
     def test_activate_operation_updates_active_users(self, qtbot):
         """

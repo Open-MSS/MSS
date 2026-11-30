@@ -53,6 +53,14 @@ WRITE_ACCESS_LEVELS = ("creator", "admin", "collaborator")
 UPDATABLE_OPERATION_ATTRIBUTES = ("path", "description", "category", "active", "last_used")
 
 
+def stored_upload_path(file_path, upload_folder):
+    """
+    The path of an uploaded file relative to UPLOAD_FOLDER, as stored in the database: with forward slashes also on
+    Windows, where send_from_directory refuses a backslash
+    """
+    return file_path.relative_to(upload_folder).as_posix()
+
+
 def profile_image_url_path(profile_image_path):
     """
     The stored path of a profile image below UPLOAD_FOLDER with forward slashes
@@ -334,12 +342,14 @@ class FileManager:
         """
         This function is called when deleting account or updating the profile picture
         """
-        upload_folder = current_app.config['UPLOAD_FOLDER']
-        if sys.platform.startswith('win'):
-            upload_folder = upload_folder.replace('\\', '/')
+        upload_folder = Path(current_app.config['UPLOAD_FOLDER']).resolve()
 
         # Construct the full path to the image file
-        full_image_path = Path(upload_folder) / profile_image_url_path(image_to_be_deleted)
+        full_image_path = (upload_folder / profile_image_url_path(image_to_be_deleted)).resolve()
+        if not full_image_path.is_relative_to(upload_folder):
+            # the path comes from the database; e.g. a stored ..\x must not delete a file elsewhere
+            logging.error(f"Not deleting the profile image {image_to_be_deleted}, it is outside of UPLOAD_FOLDER")
+            return
 
         # Check if the file exists and delete it
         if full_image_path.exists() and full_image_path.is_file():
@@ -394,8 +404,7 @@ class FileManager:
             # directory, which is configurable, and always uses forward slashes.
             static_file_path = str(PurePosixPath(ATTACHMENTS_URL_PREFIX, str(subfolder), file_name))
         else:
-            # stored in the database and served with send_from_directory, which refuses a backslash on Windows
-            static_file_path = Path(file_path).relative_to(Path(upload_folder)).as_posix()
+            static_file_path = stored_upload_path(file_path, Path(upload_folder))
 
         logging.debug(f'Relative Path: {static_file_path}')
         return static_file_path

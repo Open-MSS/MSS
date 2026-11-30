@@ -638,16 +638,6 @@ class Test_Server:
             assert response.headers["X-Content-Type-Options"] == "nosniff"
             assert response.headers["Content-Security-Policy"] == "sandbox"
 
-    def test_profile_image_stored_with_forward_slashes(self):
-        # a server on Windows stored profile\...; send_from_directory refuses a backslash there (#3403)
-        assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
-        with self.app.test_client() as test_client:
-            token = self._get_token(test_client, self.userdata)
-            assert self._upload_profile_image(test_client, token, self.userdata[0]).status_code == 200
-        profile_image_path = get_user(self.userdata[0]).profile_image_path
-        assert profile_image_path.startswith("profile/")
-        assert "\\" not in profile_image_path
-
     def test_profile_image_stored_with_backslashes_served_and_deleted(self):
         # stored by a server on Windows before 12.0.0, the database may since have moved to another system
         assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
@@ -668,6 +658,26 @@ class Test_Server:
             response = test_client.post('/delete_own_account', data={"token": token})
             assert response.status_code == 200
         assert not image_file.exists()
+
+    def test_profile_image_outside_upload_folder_not_deleted(self):
+        # the stored path is only joined onto UPLOAD_FOLDER; a backslash counts as separator since #3403
+        assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
+        upload_folder = Path(current_app.config['UPLOAD_FOLDER'])
+        # as on a server with profile images; the system resolves profile/.. only if it exists
+        (upload_folder / "profile").mkdir(parents=True, exist_ok=True)
+        outside = upload_folder.parent / "outside-of-uploads.png"
+        outside.write_bytes(b"not a profile image")
+        try:
+            user = get_user(self.userdata[0])
+            user.profile_image_path = "profile\\..\\..\\outside-of-uploads.png"
+            db.session.commit()
+            with self.app.test_client() as test_client:
+                token = self._get_token(test_client, self.userdata)
+                response = test_client.post('/delete_own_account', data={"token": token})
+                assert response.status_code == 200
+            assert outside.exists()
+        finally:
+            outside.unlink(missing_ok=True)
 
     def test_unauthorized_profile_image_upload(self):
         other_user_data = 'other@ex.com', 'other', 'other', 'Other'

@@ -38,7 +38,6 @@ import logging
 import types
 import requests
 import re
-import mimetypes
 import urllib.parse
 from pathlib import Path
 
@@ -53,7 +52,9 @@ from mslib.msui.mscolab_exceptions import MSColabConnectionError, MSColabSession
 from mslib.msui.mscolab_archive_browser import MSColab_OperationArchiveBrowser
 from mslib.msui.mscolab_connect_dialog import MSColab_ConnectDialog
 from mslib.mscolab.api import endpoints
+from mslib.mscolab.api.attachments import IMAGE_EXTENSIONS, IMAGE_FORMATS
 from mslib.mscolab.api.schemas import (
+    AUTH_FAILED_TEXT,
     MAX_VERSION_NAME_LENGTH,
     CreateOperationRequest,
     CreateOperationResponse,
@@ -558,48 +559,48 @@ class MSUIMscolab(QtCore.QObject):
         self.fetch_profile_image()
 
     def upload_image(self, _=None):
-        file_name, _ = QFileDialog.getOpenFileName(self.prof_diag, "Open Image", "",
-                                                   "Image (*.png *.gif *.jpg *.jpeg *.bpm)")
-        if file_name:
-            # Determine the image format
-            mime_type, _ = mimetypes.guess_type(file_name)
-            file_format = mime_type.split('/')[1].upper()
-            try:
-                # Resize the image
-                image = Image.open(file_name)
-                image = image.resize((64, 64), Image.LANCZOS)
+        file_name, _ = QFileDialog.getOpenFileName(
+            self.prof_diag, "Open Image", "", f"Image ({' '.join(f'*.{ext}' for ext in IMAGE_EXTENSIONS)})")
+        if not file_name:
+            return
+        try:
+            with Image.open(file_name) as image:
+                # the format of the content, not a MIME type guessed from the file name: on Windows that comes from
+                # the registry, e.g. image/x-png, which Pillow can't save, and a name without an extension has none
+                file_format = image.format
+                if file_format not in IMAGE_FORMATS:
+                    QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(
+                        f"A profile image has to be one of {', '.join(IMAGE_FORMATS)}, not {file_format}."))
+                    return
                 img_byte_arr = io.BytesIO()
-                image.save(img_byte_arr, format=file_format)
-                img_byte_arr.seek(0)
-
-                # Prepare the file data for upload
-                try:
-                    img_byte_arr.seek(0)  # Reset buffer position
-                    # the image is stored for the user of the token
-                    response = self.conn.request_post(
-                        endpoints.UPLOAD_PROFILE_IMAGE,
-                        files={'image': (os.path.basename(file_name), img_byte_arr, mime_type)})
-
-                    # Check response status
-                    if response.status_code == 200:
-                        # shown only once the server has it, and without fetching it back: when that failed, e.g.
-                        # from a server on Windows before 12.0.0, msui fell back to the Gravatar
-                        self.set_profile_pixmap(img_byte_arr.getvalue())
-                        QMessageBox.information(self.prof_diag, "Success", "Image uploaded successfully")
-                    else:
-                        # the answer comes from the MSColab server
-                        QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(
-                            f"Failed to upload image: {sc.response_message(response, response.text)}"))
-
-                except requests.exceptions.RequestException as e:
-                    QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(f"Error occurred: {e}"))
-
-            except UnidentifiedImageError as e:
-                QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(
-                    f'Cannot identify image file. Please check the file format. Error : {e}'))
-            except OSError as e:
-                QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(
-                    f'Cannot identify image file. Please check the file format. Error: {e}'))
+                image.resize((64, 64), Image.LANCZOS).save(img_byte_arr, format=file_format)
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError, SyntaxError, EOFError) as e:
+            QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(
+                f'Cannot identify image file. Please check the file format. Error: {e}'))
+            return
+        try:
+            # the image is stored for the user of the token
+            response = self.conn.request_post(
+                endpoints.UPLOAD_PROFILE_IMAGE,
+                files={'image': (os.path.basename(file_name), io.BytesIO(img_byte_arr.getvalue()),
+                                 Image.MIME.get(file_format, "application/octet-stream"))})
+        except requests.exceptions.RequestException as e:
+            QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(f"Error occurred: {e}"))
+            return
+        if response.content == AUTH_FAILED_TEXT.encode():
+            # the server answers a rejected token with HTTP 200 and "False", nothing was stored
+            show_popup(self.prof_diag, "Error", "Session expired, new login required")
+            self.prof_diag.close()
+            self.logout()
+        elif response.status_code == 200:
+            # shown only once the server has it, and without fetching it back: when that failed, e.g.
+            # from a server on Windows before 12.0.0, msui fell back to the Gravatar
+            self.set_profile_pixmap(img_byte_arr.getvalue())
+            QMessageBox.information(self.prof_diag, "Success", "Image uploaded successfully")
+        else:
+            # the answer comes from the MSColab server
+            QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(
+                f"Failed to upload image: {sc.response_message(response, response.text)}"))
 
     def delete_own_account(self, _=None):
         reply = QMessageBox.question(
