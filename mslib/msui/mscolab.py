@@ -565,13 +565,12 @@ class MSUIMscolab(QtCore.QObject):
             mime_type, _ = mimetypes.guess_type(file_name)
             file_format = mime_type.split('/')[1].upper()
             try:
-                # Resize the image and set profile image pixmap
+                # Resize the image
                 image = Image.open(file_name)
                 image = image.resize((64, 64), Image.LANCZOS)
                 img_byte_arr = io.BytesIO()
                 image.save(img_byte_arr, format=file_format)
                 img_byte_arr.seek(0)
-                self.set_profile_pixmap(img_byte_arr.getvalue())
 
                 # Prepare the file data for upload
                 try:
@@ -583,8 +582,10 @@ class MSUIMscolab(QtCore.QObject):
 
                     # Check response status
                     if response.status_code == 200:
+                        # shown only once the server has it, and without fetching it back: when that failed, e.g.
+                        # from a server on Windows before 12.0.0, msui fell back to the Gravatar
+                        self.set_profile_pixmap(img_byte_arr.getvalue())
                         QMessageBox.information(self.prof_diag, "Success", "Image uploaded successfully")
-                        self.fetch_profile_image(refresh=True)
                     else:
                         # the answer comes from the MSColab server
                         QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(

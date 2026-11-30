@@ -53,6 +53,17 @@ WRITE_ACCESS_LEVELS = ("creator", "admin", "collaborator")
 UPDATABLE_OPERATION_ATTRIBUTES = ("path", "description", "category", "active", "last_used")
 
 
+def profile_image_url_path(profile_image_path):
+    """
+    The stored path of a profile image below UPLOAD_FOLDER with forward slashes
+
+    Servers on Windows stored it with backslashes (e.g. profile\\1-....png) before 12.0.0; send_from_directory
+    refuses those there, so the profile image was never shown. The file name is a secure_filename, a backslash
+    can only be a separator.
+    """
+    return profile_image_path.replace("\\", "/")
+
+
 class FileManager:
     """Class with handler functions for file related functionalities"""
 
@@ -328,7 +339,7 @@ class FileManager:
             upload_folder = upload_folder.replace('\\', '/')
 
         # Construct the full path to the image file
-        full_image_path = Path(upload_folder) / image_to_be_deleted
+        full_image_path = Path(upload_folder) / profile_image_url_path(image_to_be_deleted)
 
         # Check if the file exists and delete it
         if full_image_path.exists() and full_image_path.is_file():
@@ -383,7 +394,8 @@ class FileManager:
             # directory, which is configurable, and always uses forward slashes.
             static_file_path = str(PurePosixPath(ATTACHMENTS_URL_PREFIX, str(subfolder), file_name))
         else:
-            static_file_path = str(Path(file_path).relative_to(Path(upload_folder)))
+            # stored in the database and served with send_from_directory, which refuses a backslash on Windows
+            static_file_path = Path(file_path).relative_to(Path(upload_folder)).as_posix()
 
         logging.debug(f'Relative Path: {static_file_path}')
         return static_file_path
@@ -423,7 +435,7 @@ class FileManager:
         user = db.session.get(User, user_id)
         if user:
             if user.profile_image_path:
-                return True, user.profile_image_path
+                return True, profile_image_url_path(user.profile_image_path)
             return False, "Profile image not found"
         else:
             return False, "User not found"

@@ -638,6 +638,37 @@ class Test_Server:
             assert response.headers["X-Content-Type-Options"] == "nosniff"
             assert response.headers["Content-Security-Policy"] == "sandbox"
 
+    def test_profile_image_stored_with_forward_slashes(self):
+        # a server on Windows stored profile\...; send_from_directory refuses a backslash there (#3403)
+        assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
+        with self.app.test_client() as test_client:
+            token = self._get_token(test_client, self.userdata)
+            assert self._upload_profile_image(test_client, token, self.userdata[0]).status_code == 200
+        profile_image_path = get_user(self.userdata[0]).profile_image_path
+        assert profile_image_path.startswith("profile/")
+        assert "\\" not in profile_image_path
+
+    def test_profile_image_stored_with_backslashes_served_and_deleted(self):
+        # stored by a server on Windows before 12.0.0, the database may since have moved to another system
+        assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
+        image = io.BytesIO()
+        Image.new('RGB', (4, 4), color='yellow').save(image, format='PNG')
+        profile_dir = Path(current_app.config['UPLOAD_FOLDER']) / "profile"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        image_file = profile_dir / "windows.png"
+        image_file.write_bytes(image.getvalue())
+        user = get_user(self.userdata[0])
+        user.profile_image_path = "profile\\windows.png"
+        db.session.commit()
+        with self.app.test_client() as test_client:
+            token = self._get_token(test_client, self.userdata)
+            response = test_client.get('/fetch_profile_image', data={"token": token, "user_id": str(user.id)})
+            assert response.status_code == 200
+            assert response.data == image.getvalue()
+            response = test_client.post('/delete_own_account', data={"token": token})
+            assert response.status_code == 200
+        assert not image_file.exists()
+
     def test_unauthorized_profile_image_upload(self):
         other_user_data = 'other@ex.com', 'other', 'other', 'Other'
         assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
