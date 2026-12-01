@@ -343,16 +343,19 @@ class FileManager:
         This function is called when deleting account or updating the profile picture
         """
         relative_path = profile_image_url_path(image_to_be_deleted)
+        parts = PurePosixPath(relative_path).parts
         # the path comes from the database: checked by its parts, not resolved, so a directory below UPLOAD_FOLDER may
-        # be a symlink (e.g. to another volume), and an image that is a symlink is removed itself, not its target
+        # be a symlink (e.g. to another volume), and an image that is a symlink is removed itself, not its target.
+        # An image is a file in a directory below UPLOAD_FOLDER (e.g. profile/<name>), never a directory of it:
+        # "profile" or "profile/." would remove the link of a symlinked profile directory
         if (PurePosixPath(relative_path).is_absolute() or PureWindowsPath(relative_path).anchor
-                or ".." in PurePosixPath(relative_path).parts):
-            logging.error(f"Not deleting the profile image {image_to_be_deleted}, it is outside of UPLOAD_FOLDER")
+                or ".." in parts or len(parts) < 2):
+            logging.error(f"Not deleting the profile image {image_to_be_deleted}, it is no file below UPLOAD_FOLDER")
             return
-        full_image_path = Path(current_app.config['UPLOAD_FOLDER'], *PurePosixPath(relative_path).parts)
+        full_image_path = Path(current_app.config['UPLOAD_FOLDER'], *parts)
 
-        # Check if the file exists and delete it
-        if full_image_path.is_symlink() or full_image_path.is_file():
+        # Check if the file exists and delete it; a link to a directory is kept
+        if full_image_path.is_file() or (full_image_path.is_symlink() and not full_image_path.is_dir()):
             try:
                 full_image_path.unlink()  # Delete the file
                 logging.debug(f"Successfully deleted image: {image_to_be_deleted}")

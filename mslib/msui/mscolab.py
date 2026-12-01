@@ -309,7 +309,9 @@ class MSUIMscolab(QtCore.QObject):
         """Finish the login with the response of POST endpoints.TOKEN.
 
         Returns False and keeps the connect dialog open when the response
-        can't be read or the socket connection fails, True otherwise.
+        can't be read or the socket connection fails. Returns False as well when
+        the session expired while fetching the profile image: then msui has already
+        logged out and the connect dialog is closed. True otherwise.
         """
         logging.debug("after login %s %s", emailid, url)
         # after_login is only ever called once the caller has already checked
@@ -515,6 +517,16 @@ class MSUIMscolab(QtCore.QObject):
         if self.prof_diag is not None:
             self.profile_dialog.gravatarLabel.setPixmap(pixmap)
 
+    def remove_temporary_gravatar(self):
+        """Removes the shown Gravatar from the cache, unless the address is in gravatar_ids"""
+        config_path = Path(constants.MSUI_CONFIG_PATH)
+        gravatar_path = Path(constants.GRAVATAR_DIR_PATH)
+        # ToDo simplify
+        if (config_path / "gravatars").exists() and self.gravatar is not None:
+            if (self.email not in config_loader(dataset="gravatar_ids") and
+                    (gravatar_path / Path(self.gravatar).name).exists()):
+                (gravatar_path / Path(self.gravatar).name).unlink()
+
     def remove_gravatar(self):
         if self.gravatar is None:
             return
@@ -560,7 +572,8 @@ class MSUIMscolab(QtCore.QObject):
 
         # add context menu for right click on image
         self.gravatar_menu = QtWidgets.QMenu()
-        self.gravatar_menu.addAction('Fetch Gravatar', lambda: self.fetch_profile_image(refresh=True))
+        # the Gravatar also when the server has an uploaded image
+        self.gravatar_menu.addAction('Fetch Gravatar', lambda: self.fetch_gravatar(refresh=True))
         self.gravatar_menu.addAction('Remove Gravatar', lambda: self.remove_gravatar())
         self.profile_dialog.gravatarLabel.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.profile_dialog.gravatarLabel.customContextMenuRequested.connect(on_context_menu)
@@ -569,8 +582,9 @@ class MSUIMscolab(QtCore.QObject):
         self.fetch_profile_image()
 
     def upload_image(self, _=None):
-        file_name, _ = QFileDialog.getOpenFileName(
-            self.prof_diag, "Open Image", "", f"Image ({' '.join(f'*.{ext}' for ext in IMAGE_EXTENSIONS)})")
+        # also in upper case, e.g. IMG_1234.JPG of a phone: the dialog of GTK matches the patterns case-sensitively
+        patterns = ' '.join(f'*.{ext}' for ext in (*IMAGE_EXTENSIONS, *(ext.upper() for ext in IMAGE_EXTENSIONS)))
+        file_name, _ = QFileDialog.getOpenFileName(self.prof_diag, "Open Image", "", f"Image ({patterns})")
         if not file_name:
             return
         formats = ", ".join(ext.upper() for ext in dict.fromkeys(IMAGE_FORMATS.values()))
@@ -601,10 +615,11 @@ class MSUIMscolab(QtCore.QObject):
                 f"Cannot convert the image to {file_format}: {e}"))
             return
         try:
-            # the image is stored for the user of the token
+            # the image is stored for the user of the token. The name fits the content: servers before 12.0.0 store
+            # the image with the extension of that name, e.g. .unknown for a file name without one
             response = self.conn.request_post(
                 endpoints.UPLOAD_PROFILE_IMAGE,
-                files={'image': (os.path.basename(file_name), io.BytesIO(img_byte_arr.getvalue()),
+                files={'image': (f"profile.{IMAGE_FORMATS[file_format]}", io.BytesIO(img_byte_arr.getvalue()),
                                  Image.MIME.get(file_format, "application/octet-stream"))})
         except requests.exceptions.RequestException as e:
             QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(f"Error occurred: {e}"))
@@ -619,6 +634,7 @@ class MSUIMscolab(QtCore.QObject):
             # from a server on Windows before 12.0.0, msui fell back to the Gravatar
             self.set_profile_pixmap(img_byte_arr.getvalue())
             # no longer a Gravatar: "Remove Gravatar" replaced the uploaded image with the default avatar
+            self.remove_temporary_gravatar()
             self.gravatar = None
             QMessageBox.information(self.prof_diag, "Success", "Image uploaded successfully")
         else:
@@ -1867,14 +1883,7 @@ class MSUIMscolab(QtCore.QObject):
         self.ui.workLocallyCheckbox.setChecked(False)
         self.ui.workLocallyCheckbox.blockSignals(False)
 
-        # remove temporary gravatar image
-        config_path = Path(constants.MSUI_CONFIG_PATH)
-        gravatar_path = Path(constants.GRAVATAR_DIR_PATH)
-        # ToDo simplify
-        if (config_path / "gravatars").exists() and self.gravatar is not None:
-            if (self.email not in config_loader(dataset="gravatar_ids") and
-                    (gravatar_path / Path(self.gravatar).name).exists()):
-                (gravatar_path / Path(self.gravatar).name).unlink()
+        self.remove_temporary_gravatar()
         # clear gravatar image path
         self.gravatar = None
         # clear user email

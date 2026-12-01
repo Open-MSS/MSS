@@ -681,8 +681,14 @@ class Test_Server:
             assert response.status_code == 200
         assert not image_file.exists()
 
-    def test_profile_image_outside_upload_folder_not_deleted(self):
-        # the stored path is only joined onto UPLOAD_FOLDER; a backslash counts as separator since #3403
+    @pytest.mark.parametrize("stored_path", [
+        "profile/../../outside-of-uploads.png",
+        # a backslash counts as separator since #3403
+        "profile\\..\\..\\outside-of-uploads.png",
+        "absolute",
+    ])
+    def test_profile_image_outside_upload_folder_not_deleted(self, stored_path):
+        # the stored path is only joined onto UPLOAD_FOLDER
         assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
         upload_folder = Path(current_app.config['UPLOAD_FOLDER'])
         # as on a server with profile images; the system resolves profile/.. only if it exists
@@ -691,7 +697,7 @@ class Test_Server:
         outside.write_bytes(b"not a profile image")
         try:
             user = get_user(self.userdata[0])
-            user.profile_image_path = "profile\\..\\..\\outside-of-uploads.png"
+            user.profile_image_path = str(outside) if stored_path == "absolute" else stored_path
             db.session.commit()
             with self.app.test_client() as test_client:
                 token = self._get_token(test_client, self.userdata)
@@ -710,6 +716,7 @@ class Test_Server:
             response = test_client.post('/delete_own_account', data={"token": token})
             assert response.status_code == 200
 
+    @pytest.mark.skipif(sys.platform.startswith("win"), reason="symbolic links need privileges on Windows")
     def test_profile_image_symlink_deleted_not_its_target(self):
         # e.g. left by an administrator or a restore; resolving it deleted the attachment it points to
         assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
@@ -724,6 +731,7 @@ class Test_Server:
         assert not link.is_symlink()
         assert report.read_bytes() == b"attachment of operation 42"
 
+    @pytest.mark.skipif(sys.platform.startswith("win"), reason="symbolic links need privileges on Windows")
     def test_profile_image_below_symlinked_directory_deleted(self, tmp_path):
         # e.g. UPLOAD_FOLDER/profile on another volume; resolved, it counted as outside of UPLOAD_FOLDER
         assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
@@ -737,6 +745,27 @@ class Test_Server:
         try:
             self._delete_account_with_profile_image("profile/1-x.png")
             assert not image.exists()
+        finally:
+            (upload_folder / "profile").unlink()
+
+    @pytest.mark.skipif(sys.platform.startswith("win"), reason="symbolic links need privileges on Windows")
+    @pytest.mark.parametrize("stored_path", ["profile", "profile/.", "profile\\", "profile/sub"])
+    def test_profile_image_path_of_a_directory_link_not_deleted(self, tmp_path, stored_path):
+        # e.g. after a manual change of the database; the link of the profile directory belongs to all users
+        assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
+        upload_folder = Path(current_app.config['UPLOAD_FOLDER'])
+        upload_folder.mkdir(parents=True, exist_ok=True)
+        volume = tmp_path / "volume" / "profile"
+        (volume / "elsewhere").mkdir(parents=True)
+        image = volume / "2-y.png"
+        image.write_bytes(b"profile image of another user")
+        (upload_folder / "profile").symlink_to(volume, target_is_directory=True)
+        (volume / "sub").symlink_to(volume / "elsewhere", target_is_directory=True)
+        try:
+            self._delete_account_with_profile_image(stored_path)
+            assert (upload_folder / "profile").is_symlink()
+            assert (volume / "sub").is_symlink()
+            assert image.read_bytes() == b"profile image of another user"
         finally:
             (upload_folder / "profile").unlink()
 

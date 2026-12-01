@@ -1934,7 +1934,25 @@ class Test_Mscolab:
         offered = dialog.call_args.args[3]
         for ext in ("png", "jpg", "jpeg", "gif", "bmp", "webp"):
             assert f"*.{ext}" in offered
+            # e.g. IMG_1234.JPG of a phone, the dialog of GTK matches case-sensitively
+            assert f"*.{ext.upper()}" in offered
         assert "*.bpm" not in offered
+
+    @pytest.mark.parametrize("image_format, file_name, sent_name, mime_type", [
+        ("PNG", "avatar", "profile.png", "image/png"),
+        ("BMP", "avatar.png", "profile.bmp", "image/bmp"),
+    ])
+    def test_uploaded_image_named_by_its_content(self, qtbot, tmp_path, image_format, file_name, sent_name,
+                                                 mime_type):
+        """A server before 12.0.0 stores the image with the extension of the sent name, .unknown for avatar"""
+        connection_manager = mscolab.sc.ConnectionManager
+        with mock.patch.object(connection_manager, "request_post", autospec=True,
+                               side_effect=connection_manager.request_post) as post:
+            initial_pixmap, information, critical, popup, gravatar_get = self._upload_image_from_profile(
+                qtbot, tmp_path, image_format, file_name)
+        information.assert_called_once()
+        name, _, sent_mime_type = post.call_args.kwargs["files"]["image"]
+        assert (name, sent_mime_type) == (sent_name, mime_type)
 
     def test_image_of_other_format_not_uploaded(self, qtbot, tmp_path):
         """The server refuses e.g. TIFF; it is refused before the upload"""
@@ -2001,6 +2019,30 @@ class Test_Mscolab:
         information.assert_called_once()
         self.window.mscolab.remove_gravatar()
         assert self._shows_uploaded_image()
+
+    def test_upload_removes_temporary_gravatar(self, qtbot, tmp_path):
+        """The cached Gravatar of an address not in gravatar_ids stayed on disk after an upload"""
+        from mslib.msui.utils import constants as msui_constants
+        cached = Path(msui_constants.GRAVATAR_DIR_PATH) / "0123456789abcdef.png"
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (8, 8), color="green").save(cached)
+        try:
+            initial_pixmap, information, critical, popup, gravatar_get = self._upload_image_from_profile(
+                qtbot, tmp_path, gravatar=str(cached))
+            information.assert_called_once()
+            assert not cached.exists()
+        finally:
+            cached.unlink(missing_ok=True)
+
+    def test_fetch_gravatar_with_uploaded_image(self, qtbot, tmp_path):
+        """"Fetch Gravatar" fetched the uploaded image of the server again, never the Gravatar"""
+        initial_pixmap, information, critical, popup, gravatar_get = self._upload_image_from_profile(qtbot, tmp_path)
+        information.assert_called_once()
+        action = next(action for action in self.window.mscolab.gravatar_menu.actions()
+                      if action.text() == "Fetch Gravatar")
+        with mock.patch.object(self.window.mscolab, "fetch_gravatar") as fetch_gravatar:
+            action.trigger()
+        fetch_gravatar.assert_called_once_with(refresh=True)
 
     def test_profile_with_expired_session(self, qtbot):
         """With an expired session the profile showed the Gravatar instead of asking for a new login"""
