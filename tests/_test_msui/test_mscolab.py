@@ -2022,15 +2022,93 @@ class Test_Mscolab:
 
     def test_upload_removes_temporary_gravatar(self, qtbot, tmp_path):
         """The cached Gravatar of an address not in gravatar_ids stayed on disk after an upload"""
-        from mslib.msui.utils import constants as msui_constants
-        cached = Path(msui_constants.GRAVATAR_DIR_PATH) / "0123456789abcdef.png"
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        Image.new("RGB", (8, 8), color="green").save(cached)
+        cached = self._cached_gravatar()
         try:
             initial_pixmap, information, critical, popup, gravatar_get = self._upload_image_from_profile(
                 qtbot, tmp_path, gravatar=str(cached))
             information.assert_called_once()
             assert not cached.exists()
+        finally:
+            cached.unlink(missing_ok=True)
+
+    def _cached_gravatar(self):
+        from mslib.msui.utils import constants as msui_constants
+        cached = Path(msui_constants.GRAVATAR_DIR_PATH) / "0123456789abcdef.png"
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (8, 8), color="green").save(cached)
+        return cached
+
+    @staticmethod
+    def _locked(path):
+        """Path.unlink raising for path, as for a file another program holds open on Windows"""
+        original_unlink = Path.unlink
+
+        def unlink(self, *args, **kwargs):
+            if self == path:
+                raise PermissionError(13, "The process cannot access the file", str(path))
+            return original_unlink(self, *args, **kwargs)
+        return mock.patch.object(Path, "unlink", autospec=True, side_effect=unlink)
+
+    def test_upload_with_locked_cached_gravatar(self, qtbot, tmp_path):
+        """A cached Gravatar that couldn't be removed raised after the server had stored the image"""
+        cached = self._cached_gravatar()
+        try:
+            with self._locked(cached):
+                initial_pixmap, information, critical, popup, gravatar_get = self._upload_image_from_profile(
+                    qtbot, tmp_path, gravatar=str(cached))
+            information.assert_called_once()
+            critical.assert_not_called()
+            assert self.window.mscolab.gravatar is None
+            # the uploaded image counts as such
+            self.window.mscolab.remove_gravatar()
+            assert self._shows_uploaded_image()
+        finally:
+            cached.unlink(missing_ok=True)
+
+    def test_remove_locked_gravatar(self, qtbot, tmp_path):
+        """A cached Gravatar that couldn't be removed raised out of Remove Gravatar"""
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
+        self._login(qtbot, self.userdata[0], self.userdata[2])
+        self.window.mscolab.profile_action.trigger()
+        email_hash = hashlib.md5(self.userdata[0].encode("utf-8").lower(), usedforsecurity=False).hexdigest()
+        from mslib.msui.utils import constants as msui_constants
+        cached = Path(msui_constants.GRAVATAR_DIR_PATH) / f"{email_hash}.png"
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (8, 8), color="green").save(cached)
+        try:
+            # as after fetch_gravatar
+            self.window.mscolab.set_gravatar(str(cached))
+            with self._locked(cached), mock.patch("mslib.msui.mscolab.show_popup") as popup:
+                self.window.mscolab.remove_gravatar()
+            popup.assert_called_once()
+            assert "Can't remove the cached Gravatar" in popup.call_args.args[2]
+            assert cached.exists()
+            assert self.window.mscolab.gravatar == str(cached)
+        finally:
+            cached.unlink(missing_ok=True)
+
+    def test_remove_gravatar_after_fetch_keeps_server_image(self, qtbot, tmp_path):
+        """
+        "Fetch Gravatar", then the profile opened again (server image shown) and "Remove Gravatar" replaced the
+        uploaded image with the default avatar
+        """
+        cached = self._cached_gravatar()
+        try:
+            initial_pixmap, information, critical, popup, gravatar_get = self._upload_image_from_profile(
+                qtbot, tmp_path)
+            information.assert_called_once()
+            # as after "Fetch Gravatar"
+            self.window.mscolab.set_gravatar(str(cached))
+            assert not self._shows_uploaded_image()
+            # as on opening the profile again
+            assert self.window.mscolab.fetch_profile_image()
+            assert self._shows_uploaded_image()
+            assert self.window.mscolab.gravatar is None
+            # the address is not in gravatar_ids: only cached for the session
+            assert not cached.exists()
+            self.window.mscolab.remove_gravatar()
+            assert self._shows_uploaded_image()
         finally:
             cached.unlink(missing_ok=True)
 

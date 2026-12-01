@@ -427,8 +427,15 @@ class MSUIMscolab(QtCore.QObject):
             # no profile image on the server, or the server can't be reached
             self.fetch_gravatar(refresh)
         else:
-            self.set_profile_pixmap(response.content)
+            self.show_server_profile_image(response.content)
         return True
+
+    def show_server_profile_image(self, img_data):
+        """Shows the profile image of the server, which is no Gravatar"""
+        self.set_profile_pixmap(img_data)
+        # "Remove Gravatar" replaced it with the default avatar, e.g. after "Fetch Gravatar" before
+        self.remove_temporary_gravatar()
+        self.gravatar = None
 
     def fetch_gravatar(self, refresh):
         # Display default gravatar if custom profile image is not set
@@ -523,9 +530,12 @@ class MSUIMscolab(QtCore.QObject):
         gravatar_path = Path(constants.GRAVATAR_DIR_PATH)
         # ToDo simplify
         if (config_path / "gravatars").exists() and self.gravatar is not None:
-            if (self.email not in config_loader(dataset="gravatar_ids") and
-                    (gravatar_path / Path(self.gravatar).name).exists()):
-                (gravatar_path / Path(self.gravatar).name).unlink()
+            if self.email not in config_loader(dataset="gravatar_ids"):
+                try:
+                    (gravatar_path / Path(self.gravatar).name).unlink(missing_ok=True)
+                except OSError as ex:
+                    # e.g. held open by another program on Windows; it is only a cache, the upload or logout goes on
+                    logging.warning("can't remove the cached Gravatar %s: %s", self.gravatar, ex)
 
     def remove_gravatar(self):
         if self.gravatar is None:
@@ -535,7 +545,12 @@ class MSUIMscolab(QtCore.QObject):
 
         # remove cached gravatar image if not found in config
         if gravatar_img_path.exists():
-            gravatar_img_path.unlink()
+            try:
+                gravatar_img_path.unlink()
+            except OSError as ex:
+                # e.g. held open by another program on Windows; it stays shown, as it would be shown again
+                show_popup(self.prof_diag, "Error", f"Can't remove the cached Gravatar: {ex}")
+                return
             if self.email in config_loader(dataset="gravatar_ids"):
                 show_popup(
                     self.prof_diag,
@@ -632,10 +647,7 @@ class MSUIMscolab(QtCore.QObject):
         elif response.status_code == 200:
             # shown only once the server has it, and without fetching it back: when that failed, e.g.
             # from a server on Windows before 12.0.0, msui fell back to the Gravatar
-            self.set_profile_pixmap(img_byte_arr.getvalue())
-            # no longer a Gravatar: "Remove Gravatar" replaced the uploaded image with the default avatar
-            self.remove_temporary_gravatar()
-            self.gravatar = None
+            self.show_server_profile_image(img_byte_arr.getvalue())
             QMessageBox.information(self.prof_diag, "Success", "Image uploaded successfully")
         else:
             # the answer comes from the MSColab server
