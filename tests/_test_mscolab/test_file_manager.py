@@ -28,6 +28,7 @@ import datetime
 import pytest
 import os
 import mock
+from pathlib import PurePosixPath, PureWindowsPath
 
 from werkzeug.datastructures import FileStorage
 
@@ -38,8 +39,17 @@ from mslib.mscolab.models import db, Change, Operation, Permission, User
 from mslib.mscolab.seed import add_user, get_user, add_operation
 from mslib.mscolab.utils import ATTACHMENTS_URL_PREFIX, get_operation_dir
 from mslib.mscolab.seed import XML_CONTENT_INIT
+from mslib.mscolab.file_manager import stored_upload_path
 
 from flask import current_app
+
+
+def test_stored_upload_path_with_forward_slashes():
+    """A server on Windows stored profile\\..., send_from_directory refused it there with 404 (#3403)"""
+    upload_folder = PureWindowsPath("C:/mss/colabdata/uploads")
+    assert stored_upload_path(upload_folder / "profile" / "1-x.png", upload_folder) == "profile/1-x.png"
+    upload_folder = PurePosixPath("/srv/mss/colabdata/uploads")
+    assert stored_upload_path(upload_folder / "profile" / "1-x.png", upload_folder) == "profile/1-x.png"
 
 
 class Test_FileManager:
