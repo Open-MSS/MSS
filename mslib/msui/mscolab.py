@@ -41,7 +41,7 @@ import re
 import urllib.parse
 from pathlib import Path
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from mslib.msui import flighttrack as ft
 from mslib.msui import mscolab_chat as mc
@@ -370,7 +370,8 @@ class MSUIMscolab(QtCore.QObject):
         self.ui.usernameLabel.setText(f"{self.user['username']}")
         self.ui.usernameLabel.show()
         self.ui.userOptionsTb.show()
-        self.fetch_profile_image()
+        if not self.fetch_profile_image():
+            return False
         # enable add operation menu action
         self.ui.actionAddOperation.setEnabled(True)
         self.ui.actionCopyIntoNewMSColabOperation.setEnabled(True)
@@ -410,13 +411,22 @@ class MSUIMscolab(QtCore.QObject):
         self.ui.userOptionsTb.setIcon(icon)
 
     def fetch_profile_image(self, refresh=False):
+        """Shows the profile image of the server, else the Gravatar; False if the session expired (logged out)"""
         req = FetchProfileImageRequest(user_id=str(self.user["id"]))
         try:
             response = self.conn.request_get(endpoints.FETCH_PROFILE_IMAGE, req.to_params())
-        except MSColabConnectionError:
+        except MSColabSessionExpiredError as ex:
+            # a subclass of MSColabConnectionError, it fell back to the Gravatar
+            show_popup(self.ui, "Error", str(ex))
+            # closes the profile dialog too
+            self.logout()
+            return False
+        except (MSColabConnectionError, requests.exceptions.RequestException):
+            # no profile image on the server, or the server can't be reached
             self.fetch_gravatar(refresh)
         else:
             self.set_profile_pixmap(response.content)
+        return True
 
     def fetch_gravatar(self, refresh):
         # Display default gravatar if custom profile image is not set
@@ -563,20 +573,32 @@ class MSUIMscolab(QtCore.QObject):
             self.prof_diag, "Open Image", "", f"Image ({' '.join(f'*.{ext}' for ext in IMAGE_EXTENSIONS)})")
         if not file_name:
             return
+        formats = ", ".join(ext.upper() for ext in dict.fromkeys(IMAGE_FORMATS.values()))
         try:
-            with Image.open(file_name) as image:
-                # the format of the content, not a MIME type guessed from the file name: on Windows that comes from
-                # the registry, e.g. image/x-png, which Pillow can't save, and a name without an extension has none
-                file_format = image.format
-                if file_format not in IMAGE_FORMATS:
-                    QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(
-                        f"A profile image has to be one of {', '.join(IMAGE_FORMATS)}, not {file_format}."))
-                    return
-                img_byte_arr = io.BytesIO()
-                image.resize((64, 64), Image.LANCZOS).save(img_byte_arr, format=file_format)
-        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError, SyntaxError, EOFError) as e:
+            # only the formats the server accepts, e.g. EPS would run Ghostscript. The format is the one of the content,
+            # not a MIME type guessed from the file name: on Windows that comes from the registry, e.g. image/x-png,
+            # which Pillow can't save, and a name without an extension has none.
+            # MPO has no opener of its own (KeyError), the JPEG plugin opens such files as MPO
+            with Image.open(file_name, formats=[name for name in IMAGE_FORMATS if name != "MPO"]) as image:
+                # the photo of a phone (MPO) as its first picture
+                file_format = "JPEG" if image.format == "MPO" else image.format
+                # upright as it was taken, and cut to a square instead of squeezed
+                avatar = ImageOps.fit(ImageOps.exif_transpose(image), (64, 64), Image.LANCZOS)
+        except UnidentifiedImageError:
             QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(
-                f'Cannot identify image file. Please check the file format. Error: {e}'))
+                f"{os.path.basename(file_name)} is no image of a format the server accepts: {formats}."))
+            return
+        except (Image.DecompressionBombError, OSError, ValueError, SyntaxError, EOFError) as e:
+            QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(
+                f"Cannot read the image {os.path.basename(file_name)}: {e}"))
+            return
+        img_byte_arr = io.BytesIO()
+        try:
+            avatar.save(img_byte_arr, format=file_format)
+        except (OSError, ValueError, KeyError) as e:
+            # e.g. a Pillow without WEBP support
+            QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(
+                f"Cannot convert the image to {file_format}: {e}"))
             return
         try:
             # the image is stored for the user of the token
@@ -590,12 +612,14 @@ class MSUIMscolab(QtCore.QObject):
         if response.content == AUTH_FAILED_TEXT.encode():
             # the server answers a rejected token with HTTP 200 and "False", nothing was stored
             show_popup(self.prof_diag, "Error", "Session expired, new login required")
-            self.prof_diag.close()
+            # closes the profile dialog too
             self.logout()
         elif response.status_code == 200:
             # shown only once the server has it, and without fetching it back: when that failed, e.g.
             # from a server on Windows before 12.0.0, msui fell back to the Gravatar
             self.set_profile_pixmap(img_byte_arr.getvalue())
+            # no longer a Gravatar: "Remove Gravatar" replaced the uploaded image with the default avatar
+            self.gravatar = None
             QMessageBox.information(self.prof_diag, "Success", "Image uploaded successfully")
         else:
             # the answer comes from the MSColab server

@@ -34,7 +34,7 @@ import logging
 import git
 import threading
 import mimetypes
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from flask import current_app
 from werkzeug.utils import secure_filename
 from sqlalchemy import insert
@@ -342,17 +342,17 @@ class FileManager:
         """
         This function is called when deleting account or updating the profile picture
         """
-        upload_folder = Path(current_app.config['UPLOAD_FOLDER']).resolve()
-
-        # Construct the full path to the image file
-        full_image_path = (upload_folder / profile_image_url_path(image_to_be_deleted)).resolve()
-        if not full_image_path.is_relative_to(upload_folder):
-            # the path comes from the database; e.g. a stored ..\x must not delete a file elsewhere
+        relative_path = profile_image_url_path(image_to_be_deleted)
+        # the path comes from the database: checked by its parts, not resolved, so a directory below UPLOAD_FOLDER may
+        # be a symlink (e.g. to another volume), and an image that is a symlink is removed itself, not its target
+        if (PurePosixPath(relative_path).is_absolute() or PureWindowsPath(relative_path).anchor
+                or ".." in PurePosixPath(relative_path).parts):
             logging.error(f"Not deleting the profile image {image_to_be_deleted}, it is outside of UPLOAD_FOLDER")
             return
+        full_image_path = Path(current_app.config['UPLOAD_FOLDER'], *PurePosixPath(relative_path).parts)
 
         # Check if the file exists and delete it
-        if full_image_path.exists() and full_image_path.is_file():
+        if full_image_path.is_symlink() or full_image_path.is_file():
             try:
                 full_image_path.unlink()  # Delete the file
                 logging.debug(f"Successfully deleted image: {image_to_be_deleted}")

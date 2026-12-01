@@ -557,6 +557,28 @@ class Test_Server:
                                     message_type=str(int(MessageType.IMAGE)))
             assert response.get_json() == {"success": False, "message": "The image is no valid image."}
 
+    @staticmethod
+    def _phone_photo():
+        # the JPEGs of many phones (portrait or depth photos) have more pictures, Pillow names them MPO
+        photo = io.BytesIO()
+        Image.new('RGB', (4, 4), color='yellow').save(
+            photo, format='MPO', save_all=True, append_images=[Image.new('RGB', (4, 4), color='blue')])
+        assert Image.open(io.BytesIO(photo.getvalue())).format == "MPO"
+        return photo.getvalue()
+
+    def test_phone_photo_accepted(self):
+        """Photos of phones were refused as "Images of format MPO can not be sent", also as profile image"""
+        assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
+        with self.app.test_client() as test_client:
+            operation, token = self._create_operation(test_client, self.userdata)
+            response = self._attach(test_client, token, operation, "photo.jpg", self._phone_photo(),
+                                    message_type=str(int(MessageType.IMAGE)))
+            assert response.get_json()["success"] is True
+            response = test_client.post('/upload_profile_image', data={
+                "token": token, "image": (io.BytesIO(self._phone_photo()), "photo.jpg", "image/jpeg")})
+            assert response.status_code == 200
+        assert get_user(self.userdata[0]).profile_image_path.endswith(".jpg")
+
     def test_uploads_non_latin1_path(self):
         # the download name is encoded by werkzeug, a path that is no latin-1 does not break the answer
         assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
@@ -678,6 +700,45 @@ class Test_Server:
             assert outside.exists()
         finally:
             outside.unlink(missing_ok=True)
+
+    def _delete_account_with_profile_image(self, profile_image_path):
+        user = get_user(self.userdata[0])
+        user.profile_image_path = profile_image_path
+        db.session.commit()
+        with self.app.test_client() as test_client:
+            token = self._get_token(test_client, self.userdata)
+            response = test_client.post('/delete_own_account', data={"token": token})
+            assert response.status_code == 200
+
+    def test_profile_image_symlink_deleted_not_its_target(self):
+        # e.g. left by an administrator or a restore; resolving it deleted the attachment it points to
+        assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
+        upload_folder = Path(current_app.config['UPLOAD_FOLDER'])
+        (upload_folder / "profile").mkdir(parents=True, exist_ok=True)
+        (upload_folder / "42").mkdir(parents=True, exist_ok=True)
+        report = upload_folder / "42" / "report.pdf"
+        report.write_bytes(b"attachment of operation 42")
+        link = upload_folder / "profile" / "1-a.png"
+        link.symlink_to(report)
+        self._delete_account_with_profile_image("profile/1-a.png")
+        assert not link.is_symlink()
+        assert report.read_bytes() == b"attachment of operation 42"
+
+    def test_profile_image_below_symlinked_directory_deleted(self, tmp_path):
+        # e.g. UPLOAD_FOLDER/profile on another volume; resolved, it counted as outside of UPLOAD_FOLDER
+        assert add_user(self.userdata[0], self.userdata[1], self.userdata[2], self.userdata[3])
+        upload_folder = Path(current_app.config['UPLOAD_FOLDER'])
+        upload_folder.mkdir(parents=True, exist_ok=True)
+        volume = tmp_path / "volume" / "profile"
+        volume.mkdir(parents=True)
+        image = volume / "1-x.png"
+        image.write_bytes(b"profile image")
+        (upload_folder / "profile").symlink_to(volume, target_is_directory=True)
+        try:
+            self._delete_account_with_profile_image("profile/1-x.png")
+            assert not image.exists()
+        finally:
+            (upload_folder / "profile").unlink()
 
     def test_unauthorized_profile_image_upload(self):
         other_user_data = 'other@ex.com', 'other', 'other', 'Other'
