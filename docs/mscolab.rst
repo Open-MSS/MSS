@@ -220,16 +220,20 @@ Backup Data Base
 Use the backup tools for the database configured by ``SQLALCHEMY_DATABASE_URI``.
 
 For SQLite, use the `sqlite3 command-line shell <https://www.sqlite.org/cli.html>`_.
-With the default database path, create a backup in the current directory with::
+With the default database path, create a backup in your home directory with::
 
-    sqlite3 -readonly "$HOME/mss/colabdata/mscolab.db" ".backup 'mscolab-backup.db'"
+    sqlite3 -readonly "$HOME/mss/colabdata/mscolab.db" ".backup '$HOME/mscolab-backup.db'"
 
-To restore the backup, stop MSColab and any other process using its database, then run the following command.
-This replaces the current database contents::
+To restore the backup, stop MSColab and any other process using its database, then run the following commands.
+Only restore from an existing, non-empty backup file. This replaces the current database contents::
 
-    sqlite3 "$HOME/mss/colabdata/mscolab.db" ".restore 'mscolab-backup.db'"
+    if [ -s "$HOME/mscolab-backup.db" ]; then
+        sqlite3 "$HOME/mss/colabdata/mscolab.db" ".restore '$HOME/mscolab-backup.db'"
+    else
+        echo "Backup file missing or empty; database was not restored." >&2
+    fi
 
-Adjust the database file path in both commands if you use a custom location.
+Adjust the database and backup file paths in both examples if you use custom locations.
 
 For PostgreSQL, create a SQL dump with `pg_dump <https://www.postgresql.org/docs/current/app-pgdump.html>`_::
 
@@ -240,6 +244,8 @@ with `psql <https://www.postgresql.org/docs/current/app-psql.html>`_::
 
     psql -d mscolab_restored -v ON_ERROR_STOP=1 -f output.sql
 
+To use the restored database for recovery, stop MSColab, update ``SQLALCHEMY_DATABASE_URI`` in
+``mscolab_settings.py`` to point to ``mscolab_restored``, and restart the server.
 Use the database names and connection options for your PostgreSQL installation.
 Regular PostgreSQL dumps can also be scheduled using a cron job::
 
