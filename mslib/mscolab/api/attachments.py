@@ -24,9 +24,8 @@
     limitations under the License.
 """
 
-# Formats of images, by the format PIL detects, with the extension they are stored with. MPO is a JPEG with more
-# pictures after the first one, e.g. the photos of many phones (portrait or depth photos); it is shown as JPEG.
-IMAGE_FORMATS = {"PNG": "png", "JPEG": "jpg", "MPO": "jpg", "GIF": "gif", "BMP": "bmp", "WEBP": "webp"}
+# Formats of images, by the format PIL detects, with the extension they are stored with
+IMAGE_FORMATS = {"PNG": "png", "JPEG": "jpg", "GIF": "gif", "BMP": "bmp", "WEBP": "webp"}
 IMAGE_EXTENSIONS = ("png", "jpg", "jpeg", "gif", "bmp", "webp")
 
 # Default of the server setting MSCOLAB_ATTACHMENT_EXTENSIONS. Left out on purpose: files a browser can run

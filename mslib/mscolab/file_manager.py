@@ -34,7 +34,7 @@ import logging
 import git
 import threading
 import mimetypes
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 from flask import current_app
 from werkzeug.utils import secure_filename
 from sqlalchemy import insert
@@ -342,20 +342,15 @@ class FileManager:
         """
         This function is called when deleting account or updating the profile picture
         """
-        relative_path = profile_image_url_path(image_to_be_deleted)
-        parts = PurePosixPath(relative_path).parts
-        # the path comes from the database: checked by its parts, not resolved, so a directory below UPLOAD_FOLDER may
-        # be a symlink (e.g. to another volume), and an image that is a symlink is removed itself, not its target.
-        # An image is a file in a directory below UPLOAD_FOLDER (e.g. profile/<name>), never a directory of it:
-        # "profile" or "profile/." would remove the link of a symlinked profile directory
-        if (PurePosixPath(relative_path).is_absolute() or PureWindowsPath(relative_path).anchor
-                or ".." in parts or len(parts) < 2):
-            logging.error(f"Not deleting the profile image {image_to_be_deleted}, it is no file below UPLOAD_FOLDER")
-            return
-        full_image_path = Path(current_app.config['UPLOAD_FOLDER'], *parts)
+        upload_folder = current_app.config['UPLOAD_FOLDER']
+        if sys.platform.startswith('win'):
+            upload_folder = upload_folder.replace('\\', '/')
 
-        # Check if the file exists and delete it; a link to a directory is kept
-        if full_image_path.is_file() or (full_image_path.is_symlink() and not full_image_path.is_dir()):
+        # Construct the full path to the image file
+        full_image_path = Path(upload_folder) / profile_image_url_path(image_to_be_deleted)
+
+        # Check if the file exists and delete it
+        if full_image_path.exists() and full_image_path.is_file():
             try:
                 full_image_path.unlink()  # Delete the file
                 logging.debug(f"Successfully deleted image: {image_to_be_deleted}")
@@ -407,7 +402,7 @@ class FileManager:
             # directory, which is configurable, and always uses forward slashes.
             static_file_path = str(PurePosixPath(ATTACHMENTS_URL_PREFIX, str(subfolder), file_name))
         else:
-            static_file_path = stored_upload_path(file_path, Path(upload_folder))
+            static_file_path = stored_upload_path(Path(file_path), Path(upload_folder))
 
         logging.debug(f'Relative Path: {static_file_path}')
         return static_file_path
