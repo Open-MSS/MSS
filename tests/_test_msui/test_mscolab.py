@@ -959,6 +959,43 @@ class Test_Mscolab:
         assert dock.operations is None
         assert topview.receivers(topview.signal_activate_operation) == 0
 
+    def test_multiple_flightpath_dock_opened_on_a_local_flight_track_follows_a_new_permission(self, qtbot):
+        """
+        The scenario of #2269 end to end, with the server's new-permission event: the multiple flightpath dock
+        opened on a local flight track before the login lists an operation someone else adds the user to, and
+        follows its activation. A guard; the defects of #2269 have their own tests (an operation created while the
+        dock is open, activating an operation the dock doesn't list)
+        """
+        self.window.actionTopView.trigger()
+        qtbot.wait_until(lambda: len(self.window.get_active_views()) == 1)
+        topview = self.window.listViews.item(0).window
+        topview.cbTools.currentIndexChanged.emit(6)
+        dock = topview.docks[5].widget()
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
+        self._login(qtbot, emailid=self.userdata[0], password=self.userdata[2])
+        qtbot.wait_until(lambda: self.window.usernameLabel.text() == self.userdata[1])
+        operations = dock.list_operation_track
+
+        def names():
+            return [operations.item(i).text() for i in range(operations.count())]
+        assert names() == [self.operation_name]
+        # seed tells the running server, which tells the logged in client through its socket; the test server
+        # runs on a random port, not the SERVER_URL default
+        with mock.patch.dict(self.app.config, {"SERVER_URL": self.url}):
+            self._add_operation_for_user("added_by_someone")
+        qtbot.wait_until(lambda: "added_by_someone" in names())
+        assert sorted(names()) == sorted([self.operation_name, "added_by_someone"])
+        msc_list = self.window.listOperationsMSC
+        qtbot.wait_until(lambda: any(msc_list.item(i).operation_path == "added_by_someone"
+                                     for i in range(msc_list.count())))
+        added = self.window.mscolab.get_op_id("added_by_someone")
+        self._activate_operation_at_index(
+            next(i for i in range(msc_list.count()) if msc_list.item(i).op_id == added))
+        assert dock.operations.active_op_id == added
+        self._activate_flight_track_at_index(0)
+        assert dock.operations.active_op_id is None
+
     def _add_operation_for_user(self, path):
         from mslib.mscolab.seed import add_operation, add_user_to_operation
         with self.app.app_context():
