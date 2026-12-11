@@ -38,7 +38,6 @@ import logging
 import types
 import requests
 import re
-import mimetypes
 import urllib.parse
 from pathlib import Path
 
@@ -54,6 +53,7 @@ from mslib.msui.mscolab_archive_browser import MSColab_OperationArchiveBrowser
 from mslib.msui.mscolab_connect_dialog import MSColab_ConnectDialog
 from mslib.mscolab.api import endpoints
 from mslib.mscolab.api.schemas import (
+    AUTH_FAILED_TEXT,
     MAX_VERSION_NAME_LENGTH,
     CreateOperationRequest,
     CreateOperationResponse,
@@ -561,17 +561,21 @@ class MSUIMscolab(QtCore.QObject):
         file_name, _ = QFileDialog.getOpenFileName(self.prof_diag, "Open Image", "",
                                                    "Image (*.png *.gif *.jpg *.jpeg *.bpm)")
         if file_name:
-            # Determine the image format
-            mime_type, _ = mimetypes.guess_type(file_name)
-            file_format = mime_type.split('/')[1].upper()
+            # The image format by the extension, as Pillow names it. mimetypes reads the registry on Windows, which
+            # may name PNG image/x-png, a format Pillow can't save: Change Avatar did nothing then
+            file_format = Image.registered_extensions().get(os.path.splitext(file_name)[1].lower())
+            if file_format is None:
+                QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(
+                    f"Cannot identify the image format of {os.path.basename(file_name)}"))
+                return
+            mime_type = Image.MIME.get(file_format, "application/octet-stream")
             try:
-                # Resize the image and set profile image pixmap
+                # Resize the image
                 image = Image.open(file_name)
                 image = image.resize((64, 64), Image.LANCZOS)
                 img_byte_arr = io.BytesIO()
                 image.save(img_byte_arr, format=file_format)
                 img_byte_arr.seek(0)
-                self.set_profile_pixmap(img_byte_arr.getvalue())
 
                 # Prepare the file data for upload
                 try:
@@ -582,9 +586,16 @@ class MSUIMscolab(QtCore.QObject):
                         files={'image': (os.path.basename(file_name), img_byte_arr, mime_type)})
 
                     # Check response status
-                    if response.status_code == 200:
+                    if response.content == AUTH_FAILED_TEXT.encode():
+                        # the server answers a rejected token with HTTP 200 and "False", nothing was stored
+                        show_popup(self.prof_diag, "Error", "Session expired, new login required")
+                        # closes the profile dialog too
+                        self.logout()
+                    elif response.status_code == 200:
+                        # shown only once the server has it, and without fetching it back: when that failed, e.g.
+                        # from a server on Windows before 12.0.0, msui fell back to the Gravatar
+                        self.set_profile_pixmap(img_byte_arr.getvalue())
                         QMessageBox.information(self.prof_diag, "Success", "Image uploaded successfully")
-                        self.fetch_profile_image(refresh=True)
                     else:
                         # the answer comes from the MSColab server
                         QMessageBox.critical(self.prof_diag, "Error", plain_text_as_html(
