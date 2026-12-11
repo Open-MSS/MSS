@@ -993,8 +993,10 @@ class Test_Mscolab:
         self._process_queued(qtbot)
 
     def _remove_from_main_list(self, qtbot, op_id):
-        # as a revoked permission or a deletion by someone else does
-        self.window.mscolab.delete_operation_from_list(op_id)
+        # deleted by someone else, a revoked permission does the same; msui activates a local flight track if it
+        # was the active operation
+        with mock.patch("mslib.msui.mscolab.show_popup"):
+            self.window.mscolab.handle_operation_deleted(op_id)
         self._process_queued(qtbot)
 
     def _add_operation_for_user(self, path):
@@ -1287,12 +1289,7 @@ class Test_Mscolab:
         The dock's operations were those of the category at the login; another user's deletion of an operation
         of another category didn't reach the dock (#3356 review)
         """
-        from mslib.mscolab.models import Operation, db
-        self._add_operation_for_user("second")
-        with self.app.app_context():
-            Operation.query.filter_by(path="second").first().category = "other"
-            db.session.commit()
-        modify_config_file({"MSCOLAB_category": "*ANY*"})
+        self._second_in_other_category()
         topview = self._login_with_multiple_flightpath_topview(qtbot)
         op_id = self.window.mscolab.get_op_id("second")
         assert op_id in self._dock_operations(topview)
@@ -1302,6 +1299,93 @@ class Test_Mscolab:
         self.window.filterCategoryCb.setCurrentText("*ANY*")
         qtbot.wait_until(lambda: op_id in self._dock_operations(topview))
         assert sorted(self._dock_operations(topview)) == sorted(msc_list.item(i).op_id for i in range(msc_list.count()))
+
+    def _second_in_other_category(self):
+        from mslib.mscolab.models import Operation, db
+        self._add_operation_for_user("second")
+        with self.app.app_context():
+            Operation.query.filter_by(path="second").first().category = "other"
+            db.session.commit()
+        modify_config_file({"MSCOLAB_category": "*ANY*"})
+
+    def test_multiple_flightpath_dock_activation_loads_only_the_activated_operation(self, qtbot):
+        """
+        A new operation is activated during the reload, before the category filter is applied: the dock loaded
+        the operations of every category for it, one request each
+        """
+        self._second_in_other_category()
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        second = self.window.mscolab.get_op_id("second")
+        self.window.filterCategoryCb.setCurrentText("default")
+        qtbot.wait_until(lambda: second not in self._dock_operations(topview))
+        names = []
+        request = mf.MultipleFlightpathOperations.request_wps_from_server
+
+        def recorded(operations, op_id):
+            names.append(op_id)
+            return request(operations, op_id)
+        with mock.patch.object(mf.MultipleFlightpathOperations, "request_wps_from_server", autospec=True,
+                               side_effect=recorded), \
+                mock.patch("PyQt5.QtWidgets.QMessageBox.information", return_value=QtWidgets.QMessageBox.Ok):
+            self._create_operation_unchecked("new", "description", category="default")
+            new = self.window.mscolab.get_op_id("new")
+            qtbot.wait_until(lambda: new in self._dock_operations(topview))
+            self._process_queued(qtbot)
+        assert second not in names
+        assert second not in self._dock_operations(topview)
+
+    def test_multiple_flightpath_dock_compares_once_per_change_of_the_main_list(self, qtbot):
+        """
+        A reload clears the main list and adds its operations one by one: the dock compared its operations
+        once per row, and tried again each time to load an operation it couldn't
+        """
+        self._add_operation_for_user("second")
+        self._add_operation_for_user("third")
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        with mock.patch.object(mf.MultipleFlightpathOperations, "reconcile", autospec=True) as reconcile:
+            self.window.mscolab.reload_operations()
+            self._process_queued(qtbot)
+        assert reconcile.call_count == 1
+        assert len(self._dock_operations(topview)) == 3
+
+    def test_multiple_flightpath_dock_keeps_the_active_operation_the_filter_hides(self, qtbot):
+        """
+        The dock dropped the active operation when the category filter hid it, msui kept it active; it goes once
+        another one is active
+        """
+        self._second_in_other_category()
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        europe = self.window.mscolab.active_op_id
+        self.window.filterCategoryCb.setCurrentText("other")
+        msc_list = self.window.listOperationsMSC
+        qtbot.wait_until(lambda: all(msc_list.item(i).op_id != europe for i in range(msc_list.count())))
+        self._process_queued(qtbot)
+        assert self.window.mscolab.active_op_id == europe
+        assert dock.operations.active_op_id == europe
+        assert self._dock_operations(topview)[europe].font().bold()
+        self._activate_flight_track_at_index(0)
+        qtbot.wait_until(lambda: europe not in self._dock_operations(topview))
+
+    def test_multiple_flightpath_dock_follows_a_rename(self, qtbot):
+        """A renamed operation kept its old name in the dock and in the legend"""
+        self._add_operation_for_user("second")
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        europe = self.window.mscolab.active_op_id
+        second = self.window.mscolab.get_op_id("second")
+        self._dock_operations(topview)[second].setCheckState(QtCore.Qt.Checked)
+        assert "second" in dock.flightpath_dict
+        msc_list = self.window.listOperationsMSC
+        self._activate_operation_at_index(next(i for i in range(msc_list.count()) if msc_list.item(i).op_id == second))
+        with mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=("renamed", True)), \
+                mock.patch("PyQt5.QtWidgets.QMessageBox.information", return_value=QtWidgets.QMessageBox.Ok):
+            self.window.actionRenameOperation.trigger()
+        self._process_queued(qtbot)
+        operations = self._dock_operations(topview)
+        assert sorted(operations) == sorted([europe, second])
+        assert operations[second].text() == "renamed"
+        assert "second" not in dock.flightpath_dict
 
     def test_multiple_flightpath_dock_ignores_a_colour_for_a_removed_operation(self, qtbot):
         """The colour dialog stays open: a colour chosen after the operation was removed raised KeyError"""

@@ -201,11 +201,15 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         # Queued: rowsInserted comes from the item's constructor, before the item knows its flight track.
         self.listFlightTracks.model().rowsInserted.connect(self.flighttrackAdded, QtCore.Qt.QueuedConnection)
         self.listFlightTracks.model().rowsRemoved.connect(self.flighttrackRemoved)
-        # The dock lists the operations of the main list. Queued: a reload clears the main list and fills it
-        # again, the dock compares only the result.
+        # The dock lists the operations of the main list. A reload clears the main list, fills it row by row and
+        # filters it: the dock compares once, with the result.
+        self._reconcile_timer = QtCore.QTimer(self)
+        self._reconcile_timer.setSingleShot(True)
+        self._reconcile_timer.setInterval(0)
+        self._reconcile_timer.timeout.connect(self.reconcile_operations)
         operations_model = self.listOperationsMSC.model()
         for signal in (operations_model.rowsInserted, operations_model.rowsRemoved, operations_model.modelReset):
-            signal.connect(self.operations_changed, QtCore.Qt.QueuedConnection)
+            signal.connect(self.operations_changed)
         self.ui.signal_activate_flighttrack1.connect(self.get_active)
         # The dock changes its items only with the list's signals blocked, so itemChanged is always a check by the
         # user (#3334).
@@ -279,6 +283,9 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
             signal.connect(slot)
 
     def operations_changed(self):
+        self._reconcile_timer.start()
+
+    def reconcile_operations(self):
         if self.operations is not None:
             self.operations.reconcile()
 
@@ -328,9 +335,11 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
     def update_op_id(self, op_id):
         # also activated by Enter or a new or unarchived operation, not only by a double-click
         self.deactivate_all_flighttracks()
-        # the main list may have got it just now, before the queued reconcile ran
-        self.operations.reconcile()
+        # the main list may have got it just now, before the dock compared
+        self.operations.list_operation(op_id)
         self.operations.get_op_id(op_id)
+        # the one that was active may be one the main list doesn't show
+        self.operations_changed()
 
     @QtCore.pyqtSlot(ft.WaypointsTableModel)
     def get_active(self, active_flighttrack):
@@ -339,6 +348,8 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         # also activated by Enter or after the active operation went away, not only by a double-click
         if self.operations is not None:
             self.operations.deactivate_all_operations()
+            # the one that was active may be one the main list doesn't show
+            self.operations_changed()
         self.activate_flighttrack()
 
     def save_waypoint_model_data(self, wp_model, listWidget):
@@ -786,14 +797,37 @@ class MultipleFlightpathOperations:
         change of it (a reload, a new or revoked permission, a deletion, archiving, a category) reaches the dock
         this way, there is no signal per event.
         """
-        main = self.listOperationsMSC
-        listed = {main.item(row).op_id: main.item(row).operation_path for row in range(main.count())}
+        listed = self.main_operations()
         for op_id in [self.list_operation_track.item(row).op_id for row in range(self.list_operation_track.count())]:
-            if op_id not in listed:
+            # msui keeps an operation active that the category filter hides
+            if op_id not in listed and op_id != self.active_op_id:
                 self.remove_operation(op_id)
         for op_id, path in listed.items():
             if op_id not in self.dict_operations:
                 self.add_operation(op_id, path)
+            else:
+                self.rename_operation(op_id, path)
+
+    def main_operations(self):
+        main = self.listOperationsMSC
+        return {main.item(row).op_id: main.item(row).operation_path for row in range(main.count())}
+
+    def list_operation(self, op_id):
+        """
+        Lists the operation op_id of the main list, if the dock doesn't yet
+        """
+        path = self.main_operations().get(op_id)
+        if op_id not in self.dict_operations and path is not None:
+            self.add_operation(op_id, path)
+
+    def rename_operation(self, op_id, path):
+        item = self.operation_item(op_id)
+        if item is not None and item.flighttrack_model.name != path:
+            self.parent.flightpath_dict.pop(item.flighttrack_model.name, None)
+            item.flighttrack_model.name = path
+            with QtCore.QSignalBlocker(self.list_operation_track):
+                item.setText(path)
+            self.update_operation_legend()
 
     def request_wps_from_server(self, op_id):
         req = GetOperationByIdRequest(op_id=op_id)
