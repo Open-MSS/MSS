@@ -1251,6 +1251,9 @@ class MSUIMscolab(QtCore.QObject):
         to render new permission if added
         """
         logging.debug('render_new_permission')
+        # A queued permission signal can arrive after logout disconnects the socket.
+        if self.conn is None:
+            return
         try:
             response = self.conn.request_get(endpoints.USER)
         except MSColabSessionExpiredError as ex:

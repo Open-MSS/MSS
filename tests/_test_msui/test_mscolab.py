@@ -2309,6 +2309,19 @@ class Test_Mscolab:
         # still logged in
         assert self.window.mscolab.conn is not None
 
+    def test_render_new_permission_after_logout(self, qtbot):
+        self._connect_to_mscolab(qtbot)
+        modify_config_file({"MSS_auth": {self.url: self.userdata[0]}})
+        self._login(qtbot, self.userdata[0], self.userdata[2])
+        mscolab = self.window.mscolab
+        user_id = mscolab.user["id"]
+        op_id = mscolab.get_op_id(self.operation_name)
+        mscolab.logout()
+
+        # Simulate delivery of a permission event queued before logout.
+        mscolab.render_new_permission(op_id, user_id)
+        assert self.window.listOperationsMSC.count() == 0
+
     def test_render_new_permission_with_revoked_token(self, qtbot):
         self._connect_to_mscolab(qtbot)
         modify_config_file({"MSS_auth": {self.url: "something@something.org"}})
