@@ -778,6 +778,8 @@ class MultipleFlightpathOperations:
         # operations the dock couldn't load: a request may block for MSCOLAB_timeout, the dock tries again with a
         # reload of the main list or an activation, not with every comparison
         self.unloadable = set()
+        # how the user drew an operation the dock no longer lists, e.g. one the category filter hides, by op_id
+        self.styling = {}
         self.list_operation_track = list_operation_track
         self.listOperationsMSC = listOperationsMSC
 
@@ -862,16 +864,22 @@ class MultipleFlightpathOperations:
         self.dict_operations[op_id]["line_transparency"] = 1.0
         self.dict_operations[op_id]["line_style"] = 'solid'
         self.dict_operations[op_id]["color"] = self.parent.get_ft_vertices_color()
+        styling = self.styling.pop(op_id, {})
+        checked = styling.pop("checked", False)
+        self.dict_operations[op_id].update(styling)
 
         self.save_operation_data(op_id, wp_model)
 
         with QtCore.QSignalBlocker(self.list_operation_track):
             listItem = QMscolabOperationsListWidgetItem(wp_model, op_id, self.list_operation_track)
             listItem.setFlags(QtCore.Qt.ItemIsSelectable | QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsUserCheckable)
-            listItem.setCheckState(QtCore.Qt.Unchecked)
+            listItem.setCheckState(QtCore.Qt.Checked if checked else QtCore.Qt.Unchecked)
             # Show operations color icon
             listItem.setIcon(self.show_color_icon(self.get_color(op_id)))
-        self.update_operation_legend()
+        if checked:
+            self.draw_inactive_operations()
+        else:
+            self.update_operation_legend()
 
         return listItem
 
@@ -978,6 +986,9 @@ class MultipleFlightpathOperations:
             return
         if self.dict_operations[op_id]["patch"] is not None:
             self.dict_operations[op_id]["patch"].remove()
+        styling = {key: self.dict_operations[op_id][key]
+                   for key in ("color", "linewidth", "line_transparency", "line_style")}
+        self.styling[op_id] = dict(styling, checked=item.checkState() == QtCore.Qt.Checked)
         del self.dict_operations[op_id]
         self.parent.flightpath_dict.pop(item.flighttrack_model.name, None)
         # takeItem emits no itemChanged

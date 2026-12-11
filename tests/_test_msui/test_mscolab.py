@@ -1276,6 +1276,34 @@ class Test_Mscolab:
             db.session.commit()
         modify_config_file({"MSCOLAB_category": "*ANY*"})
 
+    def test_multiple_flightpath_dock_keeps_the_styling_of_an_operation_the_filter_hid(self, qtbot):
+        """
+        An operation the category filter hid came back unchecked, in a new colour and with the default line width
+        """
+        self._second_in_other_category()
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        second = self.window.mscolab.get_op_id("second")
+        item = self._dock_operations(topview)[second]
+        item.setCheckState(QtCore.Qt.Checked)
+        dock.list_operation_track.setCurrentItem(item)
+        dock.operations.listOperations_itemClicked()
+        dock.dsbx_linewidth.setValue(4.0)
+        dock.operations.apply_color(second, QtGui.QColor("red"))
+        styling = {key: dock.operations.dict_operations[second][key]
+                   for key in ("color", "linewidth", "line_transparency", "line_style")}
+        assert styling["linewidth"] == 4.0 and styling["color"] == QtGui.QColor("red").getRgbF()
+        self.window.filterCategoryCb.setCurrentText("default")
+        qtbot.wait_until(lambda: second not in self._dock_operations(topview))
+        self.window.filterCategoryCb.setCurrentText("*ANY*")
+        qtbot.wait_until(lambda: second in self._dock_operations(topview))
+        item = self._dock_operations(topview)[second]
+        assert item.checkState() == QtCore.Qt.Checked
+        assert {key: dock.operations.dict_operations[second][key] for key in styling} == styling
+        assert item.icon().pixmap(20, 10).toImage().pixelColor(5, 5) == QtGui.QColor("red")
+        assert dock.operations.dict_operations[second]["patch"] is not None
+        assert dock.flightpath_dict["second"][0] == styling["color"]
+
     def test_multiple_flightpath_dock_activation_loads_only_the_activated_operation(self, qtbot):
         """
         A new operation is activated during the reload, before the category filter is applied: the dock loaded
