@@ -206,6 +206,7 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
             model = main_list.model()
             for signal in (model.rowsInserted, model.rowsRemoved, model.modelReset):
                 signal.connect(self.lists_changed)
+        self.listOperationsMSC.model().modelReset.connect(self.operations_reloaded)
         self.ui.signal_activate_flighttrack1.connect(self.get_active)
         # The dock changes its items only with the lists' signals blocked, so itemChanged is always a check by the
         # user (#3334).
@@ -281,6 +282,10 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
 
     def lists_changed(self):
         self._reconcile_timer.start()
+
+    def operations_reloaded(self):
+        if self.operations is not None:
+            self.operations.unloadable.clear()
 
     def reconcile(self):
         """
@@ -770,6 +775,9 @@ class MultipleFlightpathOperations:
         self.token = token
         self.view = view
         self.dict_operations = {}
+        # operations the dock couldn't load: a request may block for MSCOLAB_timeout, the dock tries again with a
+        # reload of the main list or an activation, not with every comparison
+        self.unloadable = set()
         self.list_operation_track = list_operation_track
         self.listOperationsMSC = listOperationsMSC
 
@@ -782,15 +790,19 @@ class MultipleFlightpathOperations:
         this way, there is no signal per event.
         """
         listed = self.main_operations()
+        active_listed = self.active_op_id in self.dict_operations
         for op_id in [self.list_operation_track.item(row).op_id for row in range(self.list_operation_track.count())]:
             # msui keeps an operation active that the category filter hides
             if op_id not in listed and op_id != self.active_op_id:
                 self.remove_operation(op_id)
         for op_id, path in listed.items():
-            if op_id not in self.dict_operations:
-                self.add_operation(op_id, path)
-            else:
+            if op_id in self.dict_operations:
                 self.rename_operation(op_id, path)
+            elif op_id not in self.unloadable:
+                self.add_operation(op_id, path)
+        # the active operation, if the dock couldn't load it when it was activated
+        if not active_listed and self.active_op_id in self.dict_operations:
+            self.activate_operation()
 
     def main_operations(self):
         main = self.listOperationsMSC
@@ -954,7 +966,9 @@ class MultipleFlightpathOperations:
     def add_operation(self, op_id, path):
         wp_model = self.load_wps_from_server(op_id)
         if wp_model is None:
+            self.unloadable.add(op_id)
             return
+        self.unloadable.discard(op_id)
         wp_model.name = path
         self.create_operation(op_id, wp_model)
 

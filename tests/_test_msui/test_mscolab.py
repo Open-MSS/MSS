@@ -1143,7 +1143,9 @@ class Test_Mscolab:
         The dock lists only the operations it could load. One the server didn't return raised in the dock (#3369).
         With fewer operations in the dock than in the main list, activating a local flight track indexed the dock
         with the rows of the main list (#3369). Activating such an operation, setting its colour in the options and
-        activating the next one raised KeyError (#3356 review).
+        activating the next one raised KeyError (#3356 review). The dock requested it again with every comparison,
+        each request may block for MSCOLAB_timeout; it tries again with a reload of the main list. Listed later, the
+        active operation showed as an inactive one.
         """
         topview = self._login_with_multiple_flightpath_topview(qtbot)
         dock = topview.docks[5].widget()
@@ -1151,22 +1153,43 @@ class Test_Mscolab:
         self._add_operation_for_user("third")
         third = self.window.mscolab.get_op_id("third")
         request = mf.MultipleFlightpathOperations.request_wps_from_server
+        requested = []
+
+        def fails_for_third(operations, op_id):
+            requested.append(op_id)
+            return None if op_id == third else request(operations, op_id)
         with mock.patch.object(mf.MultipleFlightpathOperations, "request_wps_from_server", autospec=True,
-                               side_effect=lambda operations, op_id: None if op_id == third else request(
-                                   operations, op_id)):
+                               side_effect=fails_for_third):
             self.window.mscolab.reload_operations()
             self._process_queued(qtbot)
             assert list(self._dock_operations(topview)) == [europe]
+            # changes that aren't a reload of the main list
+            self.window.create_new_flight_track()
+            self._process_queued(qtbot)
+            self._activate_operation_at_index(self._main_list_index(europe))
+            self._process_queued(qtbot)
+            assert requested.count(third) == 1
+            self.window.mscolab.reload_operations()
+            self._process_queued(qtbot)
+            assert requested.count(third) == 2
             self._activate_operation_at_index(self._main_list_index(third))
             assert dock.operations.active_op_id == third
             dock.ft_vertices_color((1.0, 0.0, 0.0, 1.0))
             self._activate_operation_at_index(self._main_list_index(europe))
             assert dock.operations.active_op_id == europe
-            self._activate_flight_track_at_index(0)
+            self._activate_operation_at_index(self._main_list_index(third))
+        # the server answers again
+        self.window.mscolab.reload_operations()
+        self._process_queued(qtbot)
+        item = self._dock_operations(topview)[third]
+        assert dock.operations.active_op_id == third
+        assert item.font().bold() and item.checkState() == QtCore.Qt.Checked
+        assert not item.flags() & QtCore.Qt.ItemIsUserCheckable
+        self._activate_flight_track_at_index(0)
         assert dock.operations.active_op_id is None
-        item = self._dock_operations(topview)[europe]
-        assert item.flags() & QtCore.Qt.ItemIsUserCheckable
-        assert not item.font().bold()
+        for item in self._dock_operations(topview).values():
+            assert item.flags() & QtCore.Qt.ItemIsUserCheckable
+            assert not item.font().bold()
 
     def _activate(self, list_widget, index, activation):
         if activation == "enter":
