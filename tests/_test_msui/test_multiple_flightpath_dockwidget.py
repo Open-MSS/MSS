@@ -346,10 +346,11 @@ def test_adding_a_flight_track_doesnt_swallow_the_next_check(main_window, qtbot)
             assert drawn.call_count == count
 
 
-def test_select_all_draws_once(main_window):
+def test_select_all_draws_once(main_window, qtbot):
     """'Select all' drew the flight tracks once per item"""
     main_window, multiple_flightpath_widget = main_window
     main_window.actionNewFlightTrack.trigger()
+    qtbot.wait_until(lambda: multiple_flightpath_widget.list_flighttrack.count() == 3)
     activate_flight_track_at_index(main_window, 0)
     with count_flight_track_draws() as drawn:
         multiple_flightpath_widget.cbSlectAll1.setCheckState(QtCore.Qt.Checked)
@@ -416,3 +417,52 @@ def test_legend_follows_the_colour_of_the_active_flight_track(main_window):
     active = multiple_flightpath_widget.list_flighttrack.item(0).flighttrack_model
     multiple_flightpath_widget.ui.signal_ft_vertices_color_change.emit((1.0, 0.0, 0.0, 1.0))
     assert multiple_flightpath_widget.flightpath_dict[active.name][0] == (1.0, 0.0, 0.0, 1.0)
+
+
+def dock_and_main_flight_tracks(main_window, multiple_flightpath_widget):
+    main = [main_window.listFlightTracks.item(i).flighttrack_model for i in range(main_window.listFlightTracks.count())]
+    flight_tracks = multiple_flightpath_widget.list_flighttrack
+    dock = [flight_tracks.item(i).flighttrack_model for i in range(flight_tracks.count())]
+    return dock, main
+
+
+@pytest.mark.parametrize("closed", ["new", "earlier"])
+def test_a_flight_track_closed_before_the_dock_listed_it(main_window, qtbot, closed):
+    """
+    The dock lists a new flight track in a queued slot, it took the row from rowsInserted: when a flight track was
+    closed before the slot ran, the dock raised, or listed another flight track
+    """
+    main_window, multiple_flightpath_widget = main_window
+    activate_flight_track_at_index(main_window, 0)
+    main_window.create_new_flight_track(activate=False)
+    close_flight_track_at_index(main_window, main_window.listFlightTracks.count() - 1 if closed == "new" else 1)
+    # the queued slots run in order: once a later flight track is listed, the dock has handled the earlier ones
+    main_window.create_new_flight_track(activate=False)
+    last = main_window.listFlightTracks.item(main_window.listFlightTracks.count() - 1).flighttrack_model
+    qtbot.wait_until(lambda: last in multiple_flightpath_widget.dict_flighttrack)
+    dock, main = dock_and_main_flight_tracks(main_window, multiple_flightpath_widget)
+    assert dock == main
+    assert set(multiple_flightpath_widget.dict_flighttrack) == set(main)
+
+
+def test_colour_for_a_flight_track_activated_meanwhile_is_ignored(main_window):
+    """
+    The colour dialog stays open: a colour chosen after its flight track was activated went to the active item,
+    which shows the colour of the options; the dock refuses to open the dialog for the active flight track
+    """
+    main_window, multiple_flightpath_widget = main_window
+    activate_flight_track_at_index(main_window, 0)
+    flight_tracks = multiple_flightpath_widget.list_flighttrack
+    chosen = flight_tracks.item(1).flighttrack_model
+    flight_tracks.item(1).setCheckState(QtCore.Qt.Checked)
+    click_on_flight_track_in_docking_widget_at_index(multiple_flightpath_widget, 1)
+    multiple_flightpath_widget.pushButton_color.click()
+    color_dialog = multiple_flightpath_widget.findChild(QtWidgets.QDialog)
+    activate_flight_track_at_index(main_window, 1)
+    assert multiple_flightpath_widget.active_flight_track is chosen
+    item = multiple_flightpath_widget.flighttrack_item(chosen)
+    colour, icon_colour = multiple_flightpath_widget.get_color(chosen), item_colour(item)
+    assert icon_colour != QtGui.QColor(color_dialog.colors[0])
+    color_dialog.color_buttons[0].click()
+    assert multiple_flightpath_widget.get_color(chosen) == colour
+    assert item_colour(item) == icon_colour

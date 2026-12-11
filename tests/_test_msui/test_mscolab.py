@@ -1332,6 +1332,32 @@ class Test_Mscolab:
         dialog.color_selected.emit(QtGui.QColor("red"))
         dialog.close()
 
+    def test_multiple_flightpath_dock_ignores_a_colour_for_an_operation_activated_meanwhile(self, qtbot):
+        """
+        The colour dialog stays open: a colour chosen after its operation was activated went to the active item,
+        which shows the colour of the options; the dock refuses to open the dialog for the active operation
+        """
+        from mslib.msui.utils.colordialog import CustomColorDialog
+        self._add_operation_for_user("second")
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        op_id = self.window.mscolab.get_op_id("second")
+        item = self._dock_operations(topview)[op_id]
+        item.setCheckState(QtCore.Qt.Checked)
+        dock.list_operation_track.setCurrentItem(item)
+        dock.operations.select_color()
+        dialog = dock.findChild(CustomColorDialog)
+        msc_list = self.window.listOperationsMSC
+        self._activate_operation_at_index(next(i for i in range(msc_list.count()) if msc_list.item(i).op_id == op_id))
+        assert dock.operations.active_op_id == op_id
+        colour = dock.operations.get_color(op_id)
+        icon_colour = item.icon().pixmap(20, 10).toImage().pixelColor(5, 5)
+        assert icon_colour != QtGui.QColor("red")
+        dialog.color_selected.emit(QtGui.QColor("red"))
+        dialog.close()
+        assert dock.operations.get_color(op_id) == colour
+        assert item.icon().pixmap(20, 10).toImage().pixelColor(5, 5) == icon_colour
+
     @pytest.mark.parametrize("current", ["other", "none"])
     def test_multiple_flightpath_dock_colour_goes_to_the_operation_it_was_chosen_for(self, qtbot, current):
         """

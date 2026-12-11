@@ -301,15 +301,21 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
     def item_changed(self):
         self.drawInactiveFlighttracks(self.list_flighttrack)
 
+    def main_flight_tracks(self):
+        return [self.listFlightTracks.item(row).flighttrack_model for row in range(self.listFlightTracks.count())]
+
     def flighttrackAdded(self, parent, start, end):
         """
         Slot to add flighttrack.
         """
-        wp_model = self.listFlightTracks.item(start).flighttrack_model
-        self.create_list_item(wp_model)
-        # The operations aren't deactivated here: msui activates a new flight track, which reaches get_active, or
-        # keeps the active operation.
-        self.activate_flighttrack()
+        # Queued: flight tracks may have been added or closed since rowsInserted, so its rows aren't used.
+        added = [wp_model for wp_model in self.main_flight_tracks() if wp_model not in self.dict_flighttrack]
+        for wp_model in added:
+            self.create_list_item(wp_model)
+        if added:
+            # The operations aren't deactivated here: msui activates a new flight track, which reaches get_active,
+            # or keeps the active operation.
+            self.activate_flighttrack()
 
     @QtCore.pyqtSlot(tuple)
     def ft_vertices_color(self, color):
@@ -439,9 +445,10 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
             self.labelStatus.setText("Status: No flighttrack selected")
 
     def apply_color(self, wp_model, color):
-        # The dialog isn't modal: the current item may have changed, or the flight track was closed meanwhile.
+        # The dialog isn't modal: the current item may have changed, or the flight track was closed or activated
+        # meanwhile; the active one shows the colour of the options, as select_color says.
         item = self.flighttrack_item(wp_model)
-        if color.isValid() and item is not None:
+        if color.isValid() and item is not None and wp_model is not self.active_flight_track:
             self.dict_flighttrack[wp_model]["color"] = color.getRgbF()
             with QtCore.QSignalBlocker(self.list_flighttrack):
                 item.setIcon(self.show_color_icon(self.get_color(wp_model)))
@@ -595,13 +602,18 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         """
         Slot to remove flighttrack.
         """
-        wp_model = self.list_flighttrack.item(start).flighttrack_model
-        if self.dict_flighttrack[wp_model]["patch"] is not None:
-            self.dict_flighttrack[wp_model]["patch"].remove()
-        del self.dict_flighttrack[wp_model]
-        self.flightpath_dict.pop(wp_model.name, None)
-        # takeItem emits no itemChanged
-        self.list_flighttrack.takeItem(start)
+        # The dock may not list a new flight track yet, its rows can differ from the main list's.
+        remaining = self.main_flight_tracks()
+        for row in reversed(range(self.list_flighttrack.count())):
+            wp_model = self.list_flighttrack.item(row).flighttrack_model
+            if wp_model in remaining:
+                continue
+            if self.dict_flighttrack[wp_model]["patch"] is not None:
+                self.dict_flighttrack[wp_model]["patch"].remove()
+            del self.dict_flighttrack[wp_model]
+            self.flightpath_dict.pop(wp_model.name, None)
+            # takeItem emits no itemChanged
+            self.list_flighttrack.takeItem(row)
         self.update_flightpath_legend()
 
     def update_last_flighttrack(self):
@@ -1016,9 +1028,10 @@ class MultipleFlightpathOperations:
                 self.parent.labelStatus.setText("Status: Check Mark the flighttrack to change its color.")
 
     def apply_color(self, op_id, color):
-        # The dialog isn't modal: the current item may have changed, or the operation was removed meanwhile.
+        # The dialog isn't modal: the current item may have changed, or the operation was removed or activated
+        # meanwhile; the active one shows the colour of the options, as select_color says.
         item = self.operation_item(op_id)
-        if color.isValid() and item is not None:
+        if color.isValid() and item is not None and op_id != self.active_op_id:
             self.dict_operations[op_id]["color"] = color.getRgbF()
             with QtCore.QSignalBlocker(self.list_operation_track):
                 item.setIcon(self.show_color_icon(self.get_color(op_id)))
@@ -1066,7 +1079,7 @@ class MultipleFlightpathOperations:
             self.list_operation_track.takeItem(0)
             a -= 1
 
-        # Remove only the operations from flightpath_dict without affecting flight tracks
+        # Clears the flight tracks' legend entries too; the logout activates a local flight track, which rebuilds them
         self.parent.flightpath_dict.clear()
 
         # Uncheck the "Select All" checkbox
