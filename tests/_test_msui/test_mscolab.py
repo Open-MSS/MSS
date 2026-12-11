@@ -1358,6 +1358,61 @@ class Test_Mscolab:
         assert dock.operations.get_color(op_id) == colour
         assert item.icon().pixmap(20, 10).toImage().pixelColor(5, 5) == icon_colour
 
+    @pytest.mark.parametrize("switch_to", ["local flight track", "operation"])
+    def test_multiple_flightpath_dock_switches_without_the_server(self, qtbot, switch_to):
+        """
+        Before a switch the dock fetches the active operation's waypoints from the server, to draw it as an
+        inactive operation; a connection error raised in the slot and left the dock half switched
+        """
+        self._add_operation_for_user("second")
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        europe = self.window.mscolab.get_op_id(self.operation_name)
+        assert dock.operations.active_op_id == europe
+        msc_list = self.window.listOperationsMSC
+        second_index = next(i for i in range(msc_list.count()) if msc_list.item(i).operation_path == "second")
+        with mock.patch.object(mf, "mscolab_get", side_effect=requests.exceptions.ConnectionError("down")):
+            if switch_to == "operation":
+                second = msc_list.item(second_index).op_id
+                # the main window loads the operation itself, only the dock's fetch fails
+                self._activate_operation_at_index(second_index)
+                assert dock.operations.active_op_id == second
+            else:
+                self._activate_flight_track_at_index(0)
+                assert dock.operations.active_op_id is None
+                assert dock.active_flight_track is self.window.active_flight_track
+
+    def test_multiple_flightpath_dock_lists_an_unarchived_operation(self, qtbot):
+        """Archiving removed the operation from the dock, unarchiving didn't list it again"""
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        operations = dock.list_operation_track
+
+        def names():
+            return [operations.item(i).text() for i in range(operations.count())]
+        with mock.patch("PyQt5.QtWidgets.QMessageBox.information", return_value=QtWidgets.QMessageBox.Ok):
+            self._create_operation_unchecked("archived", "description", category="default")
+        qtbot.wait_until(lambda: "archived" in names())
+        msc_list = self.window.listOperationsMSC
+        qtbot.wait_until(lambda: any(msc_list.item(i).operation_path == "archived" for i in range(msc_list.count())))
+        self._activate_operation_at_index(
+            next(i for i in range(msc_list.count()) if msc_list.item(i).operation_path == "archived"))
+        with mock.patch("PyQt5.QtWidgets.QMessageBox.information", return_value=QtWidgets.QMessageBox.Ok), \
+                mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes):
+            self.window.actionArchiveOperation.trigger()
+            qtbot.wait_until(lambda: "archived" not in names())
+        browser = self.window.mscolab.operation_archive_browser
+        archived = browser.listArchivedOperations
+        item = next(archived.item(i) for i in range(archived.count()) if archived.item(i).operation_path == "archived")
+        browser.select_archived_operation(item)
+        browser.unarchive_operation()
+        assert sorted(names()) == sorted([self.operation_name, "archived"])
+        op_id = self.window.mscolab.get_op_id("archived")
+        self._activate_operation_at_index(
+            next(i for i in range(msc_list.count()) if msc_list.item(i).op_id == op_id))
+        assert dock.operations.active_op_id == op_id
+        assert self._dock_operations(topview)[op_id].font().bold()
+
     @pytest.mark.parametrize("current", ["other", "none"])
     def test_multiple_flightpath_dock_colour_goes_to_the_operation_it_was_chosen_for(self, qtbot, current):
         """

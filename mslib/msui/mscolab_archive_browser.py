@@ -49,6 +49,7 @@ class MSColab_OperationArchiveBrowser(QDialog, ui_opar.Ui_OperationArchiveBrowse
         logging.debug('select_inactive_operation')
         if item.access_level in ["creator", "admin"]:
             self.archived_op_id = item.op_id
+            self.archived_op_path = item.operation_path
             self.pbUnarchiveOperation.setEnabled(True)
         else:
             self.archived_op_id = None
@@ -66,6 +67,8 @@ class MSColab_OperationArchiveBrowser(QDialog, ui_opar.Ui_OperationArchiveBrowse
         else:
             if UpdateOperationResponse.from_text(res.text).success:
                 self.mscolab.reload_operations()
+                # archiving removed it from the views' operation lists, e.g. the multiple flightpath dock
+                self.mscolab.signal_operation_added.emit(self.archived_op_id, self.archived_op_path)
             else:
                 show_popup(self.parent, "Error", "Session expired, new login required")
                 self.mscolab.logout()

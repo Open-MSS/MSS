@@ -24,7 +24,9 @@
     See the License for the specific language governing permissions and
     limitations under the License.
 """
+import logging
 import random
+import requests
 from PyQt5 import QtWidgets, QtGui, QtCore
 from mslib.msui.qt5 import ui_multiple_flightpath_dockwidget as ui
 from mslib.msui import flighttrack as ft
@@ -820,7 +822,12 @@ class MultipleFlightpathOperations:
     def request_wps_from_server(self, op_id):
         req = GetOperationByIdRequest(op_id=op_id)
         url = urljoin(self.mscolab_server_url, endpoints.GET_OPERATION_BY_ID)
-        r = mscolab_get(url, self.token, req.to_params())
+        try:
+            r = mscolab_get(url, self.token, req.to_params())
+        except requests.exceptions.RequestException as ex:
+            # called from slots: the dock keeps the waypoints it has
+            logging.warning("Could not load the waypoints of operation %s: %s", op_id, ex)
+            return None
         parsed = GetOperationByIdResponse.from_text(r.text)
         if parsed is not None:
             return parsed.content
