@@ -32,15 +32,12 @@ from mslib.msui.qt5 import ui_multiple_flightpath_dockwidget as ui
 from mslib.msui import flighttrack as ft
 import mslib.msui.msui_mainwindow as msui_mainwindow
 from mslib.msui.socket_control import mscolab_get
-from mslib.msui.utils.config import config_loader
 from urllib.parse import urljoin
 from mslib.msui.utils.colordialog import CustomColorDialog
 from mslib.mscolab.api import endpoints
 from mslib.mscolab.api.schemas import (
     GetOperationByIdRequest,
     GetOperationByIdResponse,
-    GetOperationsRequest,
-    GetOperationsResponse,
 )
 
 
@@ -155,7 +152,7 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
     line_styles_reverse = {v: k for k, v in line_styles.items()}
 
     def __init__(self, parent=None, view=None, listFlightTracks=None,
-                 listOperationsMSC=None, category=None, activeFlightTrack=None, active_op_id=None,
+                 listOperationsMSC=None, activeFlightTrack=None, active_op_id=None,
                  mscolab_server_url=None, token=None):
         super().__init__(parent)
         # ToDO: Remove all patches, on closing dockwidget.
@@ -167,7 +164,6 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         self.used_colors = []  # Instance variable to track used colors
         self.active_flight_track = activeFlightTrack
         self.active_op_id = active_op_id
-        self.msc_category = category  # object of active category
         self.listOperationsMSC = listOperationsMSC
         self.listFlightTracks = listFlightTracks
         self.mscolab_server_url = mscolab_server_url
@@ -205,6 +201,11 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         # Queued: rowsInserted comes from the item's constructor, before the item knows its flight track.
         self.listFlightTracks.model().rowsInserted.connect(self.flighttrackAdded, QtCore.Qt.QueuedConnection)
         self.listFlightTracks.model().rowsRemoved.connect(self.flighttrackRemoved)
+        # The dock lists the operations of the main list. Queued: a reload clears the main list and fills it
+        # again, the dock compares only the result.
+        operations_model = self.listOperationsMSC.model()
+        for signal in (operations_model.rowsInserted, operations_model.rowsRemoved, operations_model.modelReset):
+            signal.connect(self.operations_changed, QtCore.Qt.QueuedConnection)
         self.ui.signal_activate_flighttrack1.connect(self.get_active)
         # The dock changes its items only with the list's signals blocked, so itemChanged is always a check by the
         # user (#3334).
@@ -267,30 +268,19 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
 
         # Recorded, so that logout disconnects exactly these: every login connects them anew (#3339).
         self._mscolab_connections = [
-            (self.ui.signal_permission_revoked, self.permission_revoked_slot),
-            (self.ui.signal_render_new_permission, self.render_permission_slot),
             # Signal emitted, on activation of operation from MSUI
             (self.ui.signal_activate_operation, self.update_op_id),
-            (self.ui.signal_operation_added, self.add_operation_slot),
-            (self.ui.signal_operation_removed, self.remove_operation_slot),
             # deactivate vice versa selection of Operation or Flight Track
             (self.list_operation_track.itemClicked, self.operations.listOperations_itemClicked),
-            # deactivate operation or flighttrack
-            (self.listOperationsMSC.itemDoubleClicked, self.deactivate_all_flighttracks),
-            (self.ui.signal_listFlighttrack_doubleClicked, self.operations.deactivate_all_operations),
             # Mscolab Server logout
             (self.ui.signal_logout_mscolab, self.logout),
         ]
         for signal, slot in self._mscolab_connections:
             signal.connect(slot)
 
-    @QtCore.pyqtSlot(int)
-    def permission_revoked_slot(self, op_id):
-        self.operations.permission_revoked(op_id)
-
-    @QtCore.pyqtSlot(int, str)
-    def render_permission_slot(self, op_id, path):
-        self.operations.render_permission(op_id, path)
+    def operations_changed(self):
+        if self.operations is not None:
+            self.operations.reconcile()
 
     def update(self):
         for entry in self.dict_flighttrack.values():
@@ -334,18 +324,12 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         elif self.operation_list:
             self.operations.ft_color_update(color)
 
-    @QtCore.pyqtSlot(int, str)
-    def add_operation_slot(self, op_id, path):
-        self.operations.operationsAdded(op_id, path)
-
-    @QtCore.pyqtSlot(int)
-    def remove_operation_slot(self, op_id):
-        self.operations.operationRemoved(op_id)
-
     @QtCore.pyqtSlot(int)
     def update_op_id(self, op_id):
         # also activated by Enter or a new or unarchived operation, not only by a double-click
         self.deactivate_all_flighttracks()
+        # the main list may have got it just now, before the queued reconcile ran
+        self.operations.reconcile()
         self.operations.get_op_id(op_id)
 
     @QtCore.pyqtSlot(ft.WaypointsTableModel)
@@ -786,16 +770,7 @@ class MultipleFlightpathOperations:
         self.list_operation_track = list_operation_track
         self.listOperationsMSC = listOperationsMSC
 
-        # Load operations from wps server
-        server_operations = self.get_wps_from_server()
-        sorted_server_operations = sorted(server_operations, key=lambda op: op.path)
-
-        for operations in sorted_server_operations:
-            op_id = operations.op_id
-            xml_content = self.request_wps_from_server(op_id)
-            wp_model = ft.WaypointsTableModel(xml_content=xml_content)
-            wp_model.name = operations.path
-            self.create_operation(op_id, wp_model)
+        self.reconcile()
 
         # The dock changes its items only with the list's signals blocked, so itemChanged is always a check
         # by the user (#3334).
@@ -805,19 +780,20 @@ class MultipleFlightpathOperations:
     def item_changed(self):
         self.draw_inactive_operations()
 
-    def get_wps_from_server(self):
-        operations = []
-        skip_archived = config_loader(dataset="MSCOLAB_skip_archived_operations")
-        req = GetOperationsRequest(skip_archived=skip_archived)
-        url = urljoin(self.mscolab_server_url, endpoints.OPERATIONS)
-        r = mscolab_get(url, self.token, req.to_params())
-        parsed = GetOperationsResponse.from_text(r.text)
-        if parsed is not None:
-            operations = parsed.operations
-        selected_category = self.parent.msc_category.currentText()
-        if selected_category != "*ANY*":
-            operations = [op for op in operations if op.category == selected_category]
-        return operations
+    def reconcile(self):
+        """
+        Lists the operations of the main list: the user's active operations of the selected category. Every
+        change of it (a reload, a new or revoked permission, a deletion, archiving, a category) reaches the dock
+        this way, there is no signal per event.
+        """
+        main = self.listOperationsMSC
+        listed = {main.item(row).op_id: main.item(row).operation_path for row in range(main.count())}
+        for op_id in [self.list_operation_track.item(row).op_id for row in range(self.list_operation_track.count())]:
+            if op_id not in listed:
+                self.remove_operation(op_id)
+        for op_id, path in listed.items():
+            if op_id not in self.dict_operations:
+                self.add_operation(op_id, path)
 
     def request_wps_from_server(self, op_id):
         req = GetOperationByIdRequest(op_id=op_id)
@@ -915,7 +891,7 @@ class MultipleFlightpathOperations:
                 "Status: You can change line attributes of the active flighttrack through options only.")
 
     def save_last_used_operation(self, op_id):
-        # msui can activate operations the dock doesn't list, e.g. one the main list got later or an unarchived one
+        # None, or an operation whose waypoints the dock couldn't load
         if op_id in self.dict_operations:
             wp_model = self.load_wps_from_server(op_id)
             if wp_model is not None:
@@ -955,23 +931,14 @@ class MultipleFlightpathOperations:
         self.active_op_id = op_id
         self.activate_operation()
 
-    def operationsAdded(self, op_id, path):
-        """
-        Slot to add operation.
-        """
-        # listed already, e.g. a repeated new-permission event (#3369)
-        if op_id in self.dict_operations:
-            return
+    def add_operation(self, op_id, path):
         wp_model = self.load_wps_from_server(op_id)
         if wp_model is None:
             return
         wp_model.name = path
         self.create_operation(op_id, wp_model)
 
-    def operationRemoved(self, op_id):
-        """
-        Slot to remove operation.
-        """
+    def remove_operation(self, op_id):
         for index in range(self.list_operation_track.count()):
             listItem = self.list_operation_track.item(index)
             if listItem.op_id == op_id:
@@ -1068,7 +1035,7 @@ class MultipleFlightpathOperations:
 
     def ft_color_update(self, color):
         self.color = color
-        # msui can activate operations the dock doesn't list
+        # an operation whose waypoints the dock couldn't load
         if self.active_op_id not in self.dict_operations:
             return
         self.dict_operations[self.active_op_id]["color"] = color
@@ -1099,14 +1066,6 @@ class MultipleFlightpathOperations:
         self.mscolab_server_url = None
         self.token = None
         self.dict_operations = {}
-
-    @QtCore.pyqtSlot(int)
-    def permission_revoked(self, op_id):
-        self.operationRemoved(op_id)
-
-    @QtCore.pyqtSlot(int, str)
-    def render_permission(self, op_id, path):
-        self.operationsAdded(op_id, path)
 
     def set_linewidth(self):
         """

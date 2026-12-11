@@ -123,13 +123,8 @@ class MSUIMscolab(QtCore.QObject):
     name = "Mscolab"
 
     signal_unarchive_operation = QtCore.pyqtSignal(int, name="signal_unarchive_operation")
-    signal_operation_added = QtCore.pyqtSignal(int, str, name="signal_operation_added")
-    signal_operation_removed = QtCore.pyqtSignal(int, name="signal_operation_removed")
     signal_login_mscolab = QtCore.pyqtSignal(str, str, name="signal_login_mscolab")
     signal_logout_mscolab = QtCore.pyqtSignal(name="signal_logout_mscolab")
-    signal_listFlighttrack_doubleClicked = QtCore.pyqtSignal()
-    signal_permission_revoked = QtCore.pyqtSignal(int)
-    signal_render_new_permission = QtCore.pyqtSignal(int, str)
 
     def __init__(self, parent=None, local_operations_data=None):
         super().__init__(parent)
@@ -773,7 +768,6 @@ class MSUIMscolab(QtCore.QObject):
             op_id = self.get_op_id(path)
             self.new_op_id = op_id
             self.conn.handle_new_operation(op_id)
-            self.signal_operation_added.emit(op_id, path)
         else:
             self.error_dialog = QtWidgets.QErrorMessage()
             self.error_dialog.showMessage(
@@ -927,9 +921,7 @@ class MSUIMscolab(QtCore.QObject):
         )
         if ok:
             if entered_operation_name == self.active_operation_name:
-                # reload_operations below drops the active operation
-                op_id = self.active_op_id
-                req = DeleteOperationRequest(op_id=op_id)
+                req = DeleteOperationRequest(op_id=self.active_op_id)
                 try:
                     response = self.conn.request_post(endpoints.DELETE_OPERATION, req.to_form_data())
                 except requests.exceptions.RequestException as ex:
@@ -937,7 +929,6 @@ class MSUIMscolab(QtCore.QObject):
                 else:
                     response.raise_for_status()
                     self.reload_operations()
-                    self.signal_operation_removed.emit(op_id)
             else:
                 show_popup(self.ui, "Error", "Entered operation name did not match!")
 
@@ -1293,8 +1284,6 @@ class MSUIMscolab(QtCore.QObject):
         row = next((row for row, item in enumerate(items) if item.operation_path.lower() > operation.path.lower()),
                    len(items))
         operations_list.insertItem(row, widgetItem)
-        if operation.active:
-            self.signal_render_new_permission.emit(operation.op_id, operation.path)
 
     @QtCore.pyqtSlot(int, int, str)
     def handle_update_permission(self, op_id, u_id, access_level):
@@ -1374,7 +1363,6 @@ class MSUIMscolab(QtCore.QObject):
                 # on import permissions revoked name can not taken from the operation list,
                 # because we update the list first by reloading it.
                 show_popup(self.ui, "Permission Revoked", "Access to an operation was revoked")
-                self.signal_permission_revoked.emit(op_id)
 
             # delete_operation_from_list has already reset active_op_id (#3370)
             if revoked_operation_currently_active:
@@ -1386,9 +1374,6 @@ class MSUIMscolab(QtCore.QObject):
         old_operation_name = self.active_operation_name
         old_active_id = self.active_op_id
         operation_name = self.delete_operation_from_list(op_id)
-        # Deleted by someone else, the views don't know yet (#3340), also if the main list doesn't show it, e.g.
-        # after a category filter. A view ignores an operation it doesn't list.
-        self.signal_operation_removed.emit(op_id)
         if op_id == old_active_id:
             if operation_name is None:
                 operation_name = old_operation_name
@@ -1499,16 +1484,13 @@ class MSUIMscolab(QtCore.QObject):
             plain_text_as_html(self.tr(f"Do you want to archive this operation '{self.active_operation_name}'?")),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if ret == QMessageBox.Yes:
-            # reload_operations below drops the active operation
-            op_id = self.active_op_id
-            req = UpdateOperationRequest(op_id=op_id, attribute="active", value="False")
+            req = UpdateOperationRequest(op_id=self.active_op_id, attribute="active", value="False")
             try:
                 response = self.conn.request_post(endpoints.UPDATE_OPERATION, req.to_form_data())
             except requests.exceptions.RequestException as ex:
                 raise MSColabConnectionError(f"Some error occurred ({ex})! Could not archive operation.")
             response.raise_for_status()
             self.reload_operations()
-            self.signal_operation_removed.emit(op_id)
             logging.debug("activate local")
             self._activate_first_local_flighttrack()
 
@@ -1794,7 +1776,6 @@ class MSUIMscolab(QtCore.QObject):
     def listFlighttrack_itemDoubleClicked(self):
         logging.debug("listFlighttrack_itemDoubleClicked")
         self.ui.activeOperationDesc.setText("Select Operation to View Description.")
-        self.signal_listFlighttrack_doubleClicked.emit()
 
     def logout(self):
         logging.debug('logout')

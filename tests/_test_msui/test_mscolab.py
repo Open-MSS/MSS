@@ -722,42 +722,31 @@ class Test_Mscolab:
         topview.handle_force_close()
         qtbot.wait_until(lambda: sip.isdeleted(topview))
 
-    def test_open_topview_forwards_mscolab_signals_to_multiple_flightpath(self, qtbot):
+    def test_multiple_flightpath_dock_follows_the_main_list(self, qtbot):
         """
-        The MSColab signals reach the multiple flightpath dock of an open top view through the main window and
-        the top view
+        The multiple flightpath dock of an open top view lists the operations of the main list: an operation the
+        main list gets (a new permission) or loses (a revoked permission, a deletion) is added or removed
         """
-        from mslib.mscolab.seed import add_operation, add_user_to_operation
         topview = self._login_with_multiple_flightpath_topview(qtbot)
         operations = topview.docks[5].widget().list_operation_track
         assert operations.count() == 1
-        with self.app.app_context():
-            assert add_operation("second", "description")
-            assert add_user_to_operation(path="second", emailid=self.userdata[0])
+        self._add_operation_for_user("second")
         op_id = self.window.mscolab.get_op_id("second")
-        with qtbot.wait_signal(topview.signal_render_new_permission) as render:
-            self.window.mscolab.signal_render_new_permission.emit(op_id, "second")
-        assert render.args == [op_id, "second"]
+        self._add_to_main_list(qtbot, op_id)
         assert operations.count() == 2
-        with qtbot.wait_signal(topview.signal_permission_revoked) as revoked:
-            self.window.mscolab.signal_permission_revoked.emit(op_id)
-        assert revoked.args == [op_id]
+        self._remove_from_main_list(qtbot, op_id)
         assert operations.count() == 1
-        with qtbot.wait_signal(topview.signal_listFlighttrack_doubleClicked):
-            self.window.mscolab.signal_listFlighttrack_doubleClicked.emit()
         with qtbot.wait_signal(topview.signal_logout_mscolab):
             self.window.mscolab.logout()
 
-    def test_permission_signals_after_closing_a_topview_with_multiple_flightpath(self, qtbot):
+    def test_main_list_changes_after_closing_a_topview_with_multiple_flightpath(self, qtbot):
         """
-        The top view forwards signals of the main window to its multiple flightpath dock. After the top view
-        is closed, they must not reach it (RuntimeError: wrapped C/C++ object has been deleted, #3329)
+        The multiple flightpath dock follows the main list of operations. After the top view is closed, its
+        changes must not reach the dock (RuntimeError: wrapped C/C++ object has been deleted, #3329)
         """
         self._login_with_closed_multiple_flightpath_topview(qtbot)
-        op_id = self.window.mscolab.active_op_id
-        self.window.signal_render_new_permission.emit(op_id, self.operation_name)
-        self.window.signal_permission_revoked.emit(op_id)
-        self.window.signal_listFlighttrack_doubleClicked.emit()
+        self.window.mscolab.reload_operations()
+        self._process_queued(qtbot)
         assert self.window.get_active_views() == []
 
     def test_logout_after_closing_a_topview_with_multiple_flightpath(self, qtbot):
@@ -867,9 +856,7 @@ class Test_Mscolab:
 
         def receivers():
             signals = [getattr(topview, name) for name in (
-                "signal_activate_operation", "signal_operation_added", "signal_operation_removed",
-                "signal_logout_mscolab", "signal_permission_revoked", "signal_render_new_permission",
-                "signal_listFlighttrack_doubleClicked")]
+                "signal_activate_operation", "signal_logout_mscolab")]
             return ([topview.receivers(signal) for signal in signals] +
                     [dock.cbSlectAll2.receivers(dock.cbSlectAll2.stateChanged),
                      dock.list_operation_track.receivers(dock.list_operation_track.itemClicked),
@@ -901,8 +888,7 @@ class Test_Mscolab:
         assert sorted(names()) == sorted([self.operation_name, "added_while_open"])
         op_id = next(operations.item(i).op_id for i in range(operations.count())
                      if operations.item(i).text() == "added_while_open")
-        # the signal connections are direct, the dock is updated when emit returns
-        self.window.mscolab.signal_operation_removed.emit(op_id)
+        self._remove_from_main_list(qtbot, op_id)
         assert names() == [self.operation_name]
 
     @pytest.mark.parametrize("action", ["delete", "archive"])
@@ -996,6 +982,21 @@ class Test_Mscolab:
         self._activate_flight_track_at_index(0)
         assert dock.operations.active_op_id is None
 
+    def _process_queued(self, qtbot):
+        # queued slots, e.g. the dock's reconcile with the main list, run before a timer of 0 ms
+        with qtbot.waitCallback() as callback:
+            QtCore.QTimer.singleShot(0, callback)
+
+    def _add_to_main_list(self, qtbot, op_id):
+        # as a new permission does
+        self.window.mscolab._add_operation_to_list(op_id)
+        self._process_queued(qtbot)
+
+    def _remove_from_main_list(self, qtbot, op_id):
+        # as a revoked permission or a deletion by someone else does
+        self.window.mscolab.delete_operation_from_list(op_id)
+        self._process_queued(qtbot)
+
     def _add_operation_for_user(self, path):
         from mslib.mscolab.seed import add_operation, add_user_to_operation
         with self.app.app_context():
@@ -1014,9 +1015,11 @@ class Test_Mscolab:
         assert op_id in self._dock_operations(topview)
         with mock.patch("mslib.msui.mscolab.show_popup"):
             self.window.mscolab.conn.signal_operation_deleted.emit(op_id)
+            self._process_queued(qtbot)
             assert op_id not in self._dock_operations(topview)
             # a second report for it changes nothing
             self.window.mscolab.conn.signal_operation_deleted.emit(op_id)
+            self._process_queued(qtbot)
         assert list(self._dock_operations(topview)) == [self.window.mscolab.active_op_id]
 
     def test_multiple_flightpath_dock_with_fewer_operations_than_the_main_list(self, qtbot):
@@ -1041,7 +1044,7 @@ class Test_Mscolab:
         active_op_id = self.window.mscolab.active_op_id
         assert operations.active_op_id == active_op_id
         op_id = self.window.mscolab.get_op_id("second")
-        self.window.mscolab.signal_operation_removed.emit(op_id)
+        self._remove_from_main_list(qtbot, op_id)
         assert operations.active_op_id == active_op_id
         assert op_id not in operations.dict_operations
 
@@ -1049,26 +1052,11 @@ class Test_Mscolab:
         """An operation the server doesn't return raised in the dock (#3369)"""
         topview = self._login_with_multiple_flightpath_topview(qtbot)
         listed = list(self._dock_operations(topview))
-        self.window.mscolab.signal_operation_added.emit(99999, "unknown")
+        item = QtWidgets.QListWidgetItem("unknown")
+        item.op_id, item.operation_path = 99999, "unknown"
+        self.window.listOperationsMSC.addItem(item)
+        self._process_queued(qtbot)
         assert list(self._dock_operations(topview)) == listed
-
-    def test_multiple_flightpath_dock_lists_an_operation_once(self, qtbot):
-        """
-        A repeated new-permission event, e.g. for a second socket of the user, listed the operation twice; the
-        next removal left an entry behind that raised KeyError (#3369)
-        """
-        self._add_operation_for_user("second")
-        topview = self._login_with_multiple_flightpath_topview(qtbot)
-        operations = topview.docks[5].widget().list_operation_track
-        count = operations.count()
-        op_id = self.window.mscolab.get_op_id("second")
-        self.window.signal_render_new_permission.emit(op_id, "second")
-        assert operations.count() == count
-        self.window.signal_permission_revoked.emit(op_id)
-        assert op_id not in self._dock_operations(topview)
-        # with an entry left behind both raised KeyError in a slot, which pytest-qt reports as a failure
-        self._activate_flight_track_at_index(0)
-        self.window.mscolab.logout()
 
     def test_multiple_flightpath_dock_keeps_the_local_flight_track_after_relogin(self, qtbot):
         """
@@ -1112,7 +1100,7 @@ class Test_Mscolab:
         active_op_id = dock.operations.active_op_id
         assert active_op_id is not None
 
-        self.window.signal_permission_revoked.emit(op_ids["third"] if revoked == "listed" else max(op_ids.values()) + 1)
+        self._remove_from_main_list(qtbot, op_ids["third"] if revoked == "listed" else max(op_ids.values()) + 1)
         names = [operations.item(i).text() for i in range(operations.count())]
         assert ("third" in names) is (revoked != "listed")
 
@@ -1172,7 +1160,7 @@ class Test_Mscolab:
         self._add_operation_for_user("third")
         third = self.window.mscolab.get_op_id("third")
         with self._count_operation_draws() as drawn:
-            self.window.signal_render_new_permission.emit(third, "third")
+            self._add_to_main_list(qtbot, third)
             assert third in self._dock_operations(topview)
             assert drawn.call_count == 0
             self._dock_operations(topview)[self.window.mscolab.get_op_id("second")].setCheckState(QtCore.Qt.Checked)
@@ -1269,7 +1257,7 @@ class Test_Mscolab:
         op_id = self.window.mscolab.get_op_id("second")
         self._dock_operations(topview)[op_id].setCheckState(QtCore.Qt.Checked)
         assert "second" in dock.flightpath_dict
-        self.window.signal_permission_revoked.emit(op_id)
+        self._remove_from_main_list(qtbot, op_id)
         assert "second" not in dock.flightpath_dict
 
     def test_multiple_flightpath_dock_with_an_active_operation_it_doesnt_list(self, qtbot):
@@ -1294,10 +1282,10 @@ class Test_Mscolab:
         self._activate_operation_at_index(index(europe))
         assert dock.operations.active_op_id == europe
 
-    def test_multiple_flightpath_dock_drops_a_deleted_operation_the_main_list_doesnt_show(self, qtbot):
+    def test_multiple_flightpath_dock_follows_the_category(self, qtbot):
         """
-        Another user's deletion of an operation reached the dock only if the main list showed it, not e.g. after
-        a category filter (#3356 review)
+        The dock's operations were those of the category at the login; another user's deletion of an operation
+        of another category didn't reach the dock (#3356 review)
         """
         from mslib.mscolab.models import Operation, db
         self._add_operation_for_user("second")
@@ -1310,10 +1298,10 @@ class Test_Mscolab:
         assert op_id in self._dock_operations(topview)
         self.window.filterCategoryCb.setCurrentText("default")
         msc_list = self.window.listOperationsMSC
-        qtbot.wait_until(lambda: all(msc_list.item(i).op_id != op_id for i in range(msc_list.count())))
-        with mock.patch("mslib.msui.mscolab.show_popup"):
-            self.window.mscolab.conn.signal_operation_deleted.emit(op_id)
-        assert op_id not in self._dock_operations(topview)
+        qtbot.wait_until(lambda: op_id not in self._dock_operations(topview))
+        self.window.filterCategoryCb.setCurrentText("*ANY*")
+        qtbot.wait_until(lambda: op_id in self._dock_operations(topview))
+        assert sorted(self._dock_operations(topview)) == sorted(msc_list.item(i).op_id for i in range(msc_list.count()))
 
     def test_multiple_flightpath_dock_ignores_a_colour_for_a_removed_operation(self, qtbot):
         """The colour dialog stays open: a colour chosen after the operation was removed raised KeyError"""
@@ -1327,7 +1315,7 @@ class Test_Mscolab:
         dock.list_operation_track.setCurrentItem(item)
         dock.operations.select_color()
         dialog = dock.findChild(CustomColorDialog)
-        self.window.signal_permission_revoked.emit(op_id)
+        self._remove_from_main_list(qtbot, op_id)
         # a KeyError in a slot, which pytest-qt reports as a failure
         dialog.color_selected.emit(QtGui.QColor("red"))
         dialog.close()
@@ -1406,6 +1394,7 @@ class Test_Mscolab:
         item = next(archived.item(i) for i in range(archived.count()) if archived.item(i).operation_path == "archived")
         browser.select_archived_operation(item)
         browser.unarchive_operation()
+        self._process_queued(qtbot)
         assert sorted(names()) == sorted([self.operation_name, "archived"])
         op_id = self.window.mscolab.get_op_id("archived")
         self._activate_operation_at_index(
@@ -2252,15 +2241,13 @@ class Test_Mscolab:
                                          emailid="something@something.org")
         mscolab_ = self.window.mscolab
         op_id = mscolab_.get_op_id(self.operation_name)
-        with mock.patch.object(mscolab_, "signal_render_new_permission") as signal:
-            mscolab_.render_new_permission(op_id, mscolab_.user["id"])
-            # the event can come again, e.g. for a second socket of the user
-            mscolab_.render_new_permission(op_id, mscolab_.user["id"])
+        mscolab_.render_new_permission(op_id, mscolab_.user["id"])
+        # the event can come again, e.g. for a second socket of the user
+        mscolab_.render_new_permission(op_id, mscolab_.user["id"])
         operations = self.window.listOperationsMSC
         listed = [operations.item(row).text() for row in range(operations.count())]
         assert listed == ["europe - collaborator", "four - creator"]
         assert self.window.listOperationsMSC.item(0).op_id == op_id
-        signal.emit.assert_called_once_with(op_id, self.operation_name)
 
     def test_waypoint_change_is_sent_once(self, qtbot):
         self._connect_to_mscolab(qtbot)
