@@ -1138,9 +1138,11 @@ class Test_Mscolab:
         self._process_queued(qtbot)
         assert third in self._dock_operations(topview)
 
-    def test_multiple_flightpath_dock_with_an_operation_it_could_not_load(self, qtbot):
+    @pytest.mark.parametrize("reply", [None, "<FlightTrack/>"], ids=["not returned", "invalid FTML"])
+    def test_multiple_flightpath_dock_with_an_operation_it_could_not_load(self, qtbot, reply):
         """
-        The dock lists only the operations it could load. One the server didn't return raised in the dock (#3369).
+        The dock lists only the operations it could load. One the server didn't return raised in the dock (#3369),
+        as did one whose FTML isn't a flight track, from an older server or edited by hand.
         With fewer operations in the dock than in the main list, activating a local flight track indexed the dock
         with the rows of the main list (#3369). Activating such an operation, setting its colour in the options and
         activating the next one raised KeyError (#3356 review). The dock requested it again with every comparison,
@@ -1157,7 +1159,7 @@ class Test_Mscolab:
 
         def fails_for_third(operations, op_id):
             requested.append(op_id)
-            return None if op_id == third else request(operations, op_id)
+            return reply if op_id == third else request(operations, op_id)
         with mock.patch.object(mf.MultipleFlightpathOperations, "request_wps_from_server", autospec=True,
                                side_effect=fails_for_third):
             self.window.mscolab.reload_operations()

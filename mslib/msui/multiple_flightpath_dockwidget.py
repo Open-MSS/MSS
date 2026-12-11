@@ -34,6 +34,7 @@ import mslib.msui.msui_mainwindow as msui_mainwindow
 from mslib.msui.socket_control import mscolab_get
 from urllib.parse import urljoin
 from mslib.msui.utils.colordialog import CustomColorDialog
+from mslib.utils.verify_waypoint_data import verify_waypoint_data
 from mslib.mscolab.api import endpoints
 from mslib.mscolab.api.schemas import (
     GetOperationByIdRequest,
@@ -844,9 +845,13 @@ class MultipleFlightpathOperations:
 
     def load_wps_from_server(self, op_id):
         xml_content = self.request_wps_from_server(op_id)
-        if xml_content is not None:
-            waypoints_model = ft.WaypointsTableModel(xml_content=xml_content)
-            return waypoints_model
+        if xml_content is None:
+            return None
+        # the server checks a flight track when it is saved, not one of an older server or edited by hand
+        if not verify_waypoint_data(xml_content):
+            logging.warning("The waypoints of operation %s are no flight track", op_id)
+            return None
+        return ft.WaypointsTableModel(xml_content=xml_content)
 
     def save_operation_data(self, op_id, wp_model):
         wp_data = [(wp.lat, wp.lon, wp.flightlevel, wp.location, wp.comments) for wp in wp_model.all_waypoint_data()]
