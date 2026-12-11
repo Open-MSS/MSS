@@ -1387,6 +1387,46 @@ class Test_Mscolab:
         assert operations[second].text() == "renamed"
         assert "second" not in dock.flightpath_dict
 
+    def test_multiple_flightpath_dock_ignores_an_error_reply_of_the_server(self, qtbot):
+        """
+        An error page of the server or a proxy instead of the operation's waypoints raised in the dock's slot,
+        and the operations after it weren't listed
+        """
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        self._add_operation_for_user("second")
+        second = self.window.mscolab.get_op_id("second")
+        reply = mock.Mock(ok=False, status_code=502, text="<html>Bad Gateway</html>")
+        with mock.patch.object(mf, "mscolab_get", return_value=reply):
+            self.window.mscolab.reload_operations()
+            self._process_queued(qtbot)
+        assert second not in self._dock_operations(topview)
+        # listed with the next change of the main list
+        self.window.mscolab.reload_operations()
+        self._process_queued(qtbot)
+        assert second in self._dock_operations(topview)
+
+    def test_multiple_flightpath_dock_ignores_a_colour_chosen_before_a_relogin(self, qtbot):
+        """
+        The colour dialog stays open: a colour chosen after a logout and a new login went to the operations of
+        the earlier login, which raised KeyError
+        """
+        from mslib.msui.utils.colordialog import CustomColorDialog
+        self._add_operation_for_user("second")
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        second = self.window.mscolab.get_op_id("second")
+        item = self._dock_operations(topview)[second]
+        item.setCheckState(QtCore.Qt.Checked)
+        dock.list_operation_track.setCurrentItem(item)
+        dock.operations.select_color()
+        dialog = dock.findChild(CustomColorDialog)
+        self._login_again(qtbot)
+        colour = dock.operations.get_color(second)
+        # a KeyError in a slot, which pytest-qt reports as a failure
+        dialog.color_selected.emit(QtGui.QColor("red"))
+        dialog.close()
+        assert dock.operations.get_color(second) == colour
+
     def test_multiple_flightpath_dock_ignores_a_colour_for_a_removed_operation(self, qtbot):
         """The colour dialog stays open: a colour chosen after the operation was removed raised KeyError"""
         from mslib.msui.utils.colordialog import CustomColorDialog

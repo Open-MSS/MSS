@@ -832,13 +832,15 @@ class MultipleFlightpathOperations:
     def request_wps_from_server(self, op_id):
         req = GetOperationByIdRequest(op_id=op_id)
         url = urljoin(self.mscolab_server_url, endpoints.GET_OPERATION_BY_ID)
+        # called from slots: the dock keeps the waypoints it has
         try:
             r = mscolab_get(url, self.token, req.to_params())
-        except requests.exceptions.RequestException as ex:
-            # called from slots: the dock keeps the waypoints it has
+            r.raise_for_status()
+            parsed = GetOperationByIdResponse.from_text(r.text)
+        except (requests.exceptions.RequestException, ValueError, KeyError) as ex:
+            # an error page of the server or a proxy, or no content
             logging.warning("Could not load the waypoints of operation %s: %s", op_id, ex)
             return None
-        parsed = GetOperationByIdResponse.from_text(r.text)
         if parsed is not None:
             return parsed.content
 
@@ -1036,10 +1038,13 @@ class MultipleFlightpathOperations:
                 self.parent.labelStatus.setText("Status: Check Mark the flighttrack to change its color.")
 
     def apply_color(self, op_id, color):
-        # The dialog isn't modal: the current item may have changed, or the operation was removed or activated
-        # meanwhile; the active one shows the colour of the options, as select_color says.
+        # The dialog isn't modal: the current item may have changed, the operation was removed or activated
+        # meanwhile (the active one shows the colour of the options, as select_color says), or a logout emptied
+        # these operations; the next login lists its own in the same list.
+        if not color.isValid() or op_id not in self.dict_operations or op_id == self.active_op_id:
+            return
         item = self.operation_item(op_id)
-        if color.isValid() and item is not None and op_id != self.active_op_id:
+        if item is not None:
             self.dict_operations[op_id]["color"] = color.getRgbF()
             with QtCore.QSignalBlocker(self.list_operation_track):
                 item.setIcon(self.show_color_icon(self.get_color(op_id)))
