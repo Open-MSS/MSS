@@ -30,6 +30,7 @@ from unittest import mock
 
 from mslib.msui import msui
 import mslib.msui.topview as tv
+import mslib.msui.multiple_flightpath_dockwidget as mf
 
 
 @pytest.fixture
@@ -289,3 +290,129 @@ def click_on_flight_track_in_docking_widget_at_index(multiple_flightpath_widget,
     # Simulate selection of the flight track by single clicking the item
     point = multiple_flightpath_widget.list_flighttrack.visualItemRect(item).center()
     QtTest.QTest.mouseClick(multiple_flightpath_widget.list_flighttrack.viewport(), QtCore.Qt.LeftButton, pos=point)
+
+
+def count_flight_track_draws():
+    draw = mf.MultipleFlightpathControlWidget.drawInactiveFlighttracks
+    return mock.patch.object(mf.MultipleFlightpathControlWidget, "drawInactiveFlighttracks", autospec=True,
+                             side_effect=draw)
+
+
+def item_colour(item):
+    return item.icon().pixmap(20, 10).toImage().pixelColor(5, 5)
+
+
+def close_flight_track_at_index(main_window, index):
+    main_window.listFlightTracks.setCurrentRow(index)
+    main_window.listFlightTracks.currentItem().flighttrack_model.modified = True
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes):
+        main_window.actionCloseSelectedFlightTrack.trigger()
+
+
+def test_a_new_flight_track_is_listed_by_the_gui_thread(main_window, qtbot):
+    """
+    A new flight track was listed and drawn by a worker thread: Qt widgets and matplotlib must only be used from
+    the GUI thread, and the dock's signal blocking would race with the GUI thread's
+    """
+    main_window, multiple_flightpath_widget = main_window
+    create = mf.MultipleFlightpathControlWidget.create_list_item
+    threads = []
+
+    def record(self, wp_model):
+        threads.append(QtCore.QThread.currentThread())
+        return create(self, wp_model)
+
+    with mock.patch.object(mf.MultipleFlightpathControlWidget, "create_list_item", autospec=True,
+                           side_effect=record):
+        main_window.actionNewFlightTrack.trigger()
+        qtbot.wait_until(lambda: multiple_flightpath_widget.list_flighttrack.count() == 3)
+    assert threads == [QtWidgets.QApplication.instance().thread()]
+
+
+def test_adding_a_flight_track_doesnt_swallow_the_next_check(main_window, qtbot):
+    """
+    The dock changes its flight track list with the signals blocked instead of flags: after a flight track was
+    added and activated, each of the user's checks still draws, once
+    """
+    main_window, multiple_flightpath_widget = main_window
+    main_window.actionNewFlightTrack.trigger()
+    qtbot.wait_until(lambda: multiple_flightpath_widget.list_flighttrack.count() == 3)
+    activate_flight_track_at_index(main_window, 0)
+    with count_flight_track_draws() as drawn:
+        for count, index in enumerate((1, 2), start=1):
+            # a flight track that was active is checked already
+            item = multiple_flightpath_widget.list_flighttrack.item(index)
+            item.setCheckState(QtCore.Qt.Unchecked if item.checkState() == QtCore.Qt.Checked else QtCore.Qt.Checked)
+            assert drawn.call_count == count
+
+
+def test_select_all_draws_once(main_window):
+    """'Select all' drew the flight tracks once per item"""
+    main_window, multiple_flightpath_widget = main_window
+    main_window.actionNewFlightTrack.trigger()
+    activate_flight_track_at_index(main_window, 0)
+    with count_flight_track_draws() as drawn:
+        multiple_flightpath_widget.cbSlectAll1.setCheckState(QtCore.Qt.Checked)
+    assert drawn.call_count == 1
+    assert all(multiple_flightpath_widget.list_flighttrack.item(i).checkState() == QtCore.Qt.Checked
+               for i in range(multiple_flightpath_widget.list_flighttrack.count()))
+
+
+@pytest.mark.parametrize("current", ["other", "none"])
+def test_colour_goes_to_the_flight_track_it_was_chosen_for(main_window, current):
+    """
+    The colour dialog isn't modal: the colour went to the item current when it was chosen, or raised without one
+    """
+    main_window, multiple_flightpath_widget = main_window
+    activate_flight_track_at_index(main_window, 0)
+    flight_tracks = multiple_flightpath_widget.list_flighttrack
+    chosen, other = flight_tracks.item(1), flight_tracks.item(0)
+    chosen.setCheckState(QtCore.Qt.Checked)
+    click_on_flight_track_in_docking_widget_at_index(multiple_flightpath_widget, 1)
+    multiple_flightpath_widget.pushButton_color.click()
+    color_dialog = multiple_flightpath_widget.findChild(QtWidgets.QDialog)
+    other_colour = item_colour(other)
+    flight_tracks.setCurrentItem(other if current == "other" else None)
+    color_dialog.color_buttons[0].click()
+    colour = QtGui.QColor(color_dialog.colors[0])
+    assert QtGui.QColor.fromRgbF(*multiple_flightpath_widget.get_color(chosen.flighttrack_model)) == colour
+    assert item_colour(chosen) == colour
+    assert item_colour(other) == other_colour
+
+
+def test_colour_for_a_closed_flight_track_is_ignored(main_window):
+    """The colour dialog stays open: a colour chosen after the flight track was closed went to another item"""
+    main_window, multiple_flightpath_widget = main_window
+    activate_flight_track_at_index(main_window, 0)
+    flight_tracks = multiple_flightpath_widget.list_flighttrack
+    flight_tracks.item(1).setCheckState(QtCore.Qt.Checked)
+    click_on_flight_track_in_docking_widget_at_index(multiple_flightpath_widget, 1)
+    multiple_flightpath_widget.pushButton_color.click()
+    color_dialog = multiple_flightpath_widget.findChild(QtWidgets.QDialog)
+    close_flight_track_at_index(main_window, 1)
+    assert flight_tracks.count() == 1
+    remaining_colour = item_colour(flight_tracks.item(0))
+    flight_tracks.setCurrentRow(0)
+    color_dialog.color_buttons[0].click()
+    assert item_colour(flight_tracks.item(0)) == remaining_colour
+
+
+def test_a_closed_flight_track_leaves_the_dock_and_the_legend(main_window):
+    """A closed flight track that was drawn stayed in the dock's data and in the legend"""
+    main_window, multiple_flightpath_widget = main_window
+    activate_flight_track_at_index(main_window, 0)
+    closed = multiple_flightpath_widget.list_flighttrack.item(1).flighttrack_model
+    multiple_flightpath_widget.list_flighttrack.item(1).setCheckState(QtCore.Qt.Checked)
+    assert closed.name in multiple_flightpath_widget.flightpath_dict
+    close_flight_track_at_index(main_window, 1)
+    assert closed not in multiple_flightpath_widget.dict_flighttrack
+    assert closed.name not in multiple_flightpath_widget.flightpath_dict
+
+
+def test_legend_follows_the_colour_of_the_active_flight_track(main_window):
+    """The active flight track's colour reached the legend only as a side effect of an unblocked itemChanged"""
+    main_window, multiple_flightpath_widget = main_window
+    activate_flight_track_at_index(main_window, 0)
+    active = multiple_flightpath_widget.list_flighttrack.item(0).flighttrack_model
+    multiple_flightpath_widget.ui.signal_ft_vertices_color_change.emit((1.0, 0.0, 0.0, 1.0))
+    assert multiple_flightpath_widget.flightpath_dict[active.name][0] == (1.0, 0.0, 0.0, 1.0)

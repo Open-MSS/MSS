@@ -29,7 +29,6 @@ from PyQt5 import QtWidgets, QtGui, QtCore
 from mslib.msui.qt5 import ui_multiple_flightpath_dockwidget as ui
 from mslib.msui import flighttrack as ft
 import mslib.msui.msui_mainwindow as msui_mainwindow
-from mslib.msui.utils.qt import Worker
 from mslib.msui.socket_control import mscolab_get
 from mslib.msui.utils.config import config_loader
 from urllib.parse import urljoin
@@ -185,11 +184,6 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         self.operation_list = False
         self.flighttrack_list = True
 
-        # Set flags
-        # ToDo: Use invented constants for initialization.
-        self.flighttrack_added = False
-        self.flighttrack_activated = False
-        self.color_change = False
         self.change_linewidth = False
         self.change_line_transparency = False
         self.change_line_style = False
@@ -206,10 +200,13 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         self.labelStatus.setText("Status: Select a flighttrack/operation")
 
         # Connect Signals and Slots
-        self.listFlightTracks.model().rowsInserted.connect(self.wait)
+        # Queued: rowsInserted comes from the item's constructor, before the item knows its flight track.
+        self.listFlightTracks.model().rowsInserted.connect(self.flighttrackAdded, QtCore.Qt.QueuedConnection)
         self.listFlightTracks.model().rowsRemoved.connect(self.flighttrackRemoved)
         self.ui.signal_activate_flighttrack1.connect(self.get_active)
-        self.list_flighttrack.itemChanged.connect(self.flagop)
+        # The dock changes its items only with the list's signals blocked, so itemChanged is always a check by the
+        # user (#3334).
+        self.list_flighttrack.itemChanged.connect(self.item_changed)
 
         self.pushButton_color.clicked.connect(self.select_color)
         self.ui.signal_ft_vertices_color_change.connect(self.ft_vertices_color)
@@ -235,7 +232,6 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
             self.create_list_item(wp_model)
 
         self.activate_flighttrack()
-        self.multipleflightrack_worker = Worker(None)
 
     @QtCore.pyqtSlot()
     def logout(self):
@@ -302,23 +298,8 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         for entry in self.dict_flighttrack.values():
             entry["patch"].remove()
 
-    def wait(self, parent, start, end):
-        """
-        Adding of flighttrack takes time we use a worker new thread(it avoid freezing of UI).
-        """
-        self.multipleflightrack_worker.function = lambda: self.flighttrackAdded(parent, start, end)
-        self.multipleflightrack_worker.start()
-        self.flighttrack_added = True
-
-    def flagop(self):
-        if self.flighttrack_added:
-            self.flighttrack_added = False
-        elif self.flighttrack_activated:
-            self.flighttrack_activated = False
-        elif self.color_change:
-            self.color_change = False
-        else:
-            self.drawInactiveFlighttracks(self.list_flighttrack)
+    def item_changed(self):
+        self.drawInactiveFlighttracks(self.list_flighttrack)
 
     def flighttrackAdded(self, parent, start, end):
         """
@@ -326,8 +307,8 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         """
         wp_model = self.listFlightTracks.item(start).flighttrack_model
         self.create_list_item(wp_model)
-        # The operations aren't deactivated here: this runs in a worker thread, and msui activates a new flight
-        # track, which reaches get_active, or keeps the active operation.
+        # The operations aren't deactivated here: msui activates a new flight track, which reaches get_active, or
+        # keeps the active operation.
         self.activate_flighttrack()
 
     @QtCore.pyqtSlot(tuple)
@@ -337,11 +318,11 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
 
         if self.flighttrack_list:
             self.dict_flighttrack[self.active_flight_track]["color"] = color
-            for index in range(self.list_flighttrack.count()):
-                if self.list_flighttrack.item(index).flighttrack_model == self.active_flight_track:
-                    self.list_flighttrack.item(index).setIcon(
-                        self.show_color_icon(self.get_color(self.active_flight_track)))
-                    break
+            item = self.flighttrack_item(self.active_flight_track)
+            if item is not None:
+                with QtCore.QSignalBlocker(self.list_flighttrack):
+                    item.setIcon(self.show_color_icon(self.get_color(self.active_flight_track)))
+            self.update_flightpath_legend()
         elif self.operation_list:
             self.operations.ft_color_update(color)
 
@@ -407,16 +388,12 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
 
         self.save_waypoint_model_data(wp_model, self.list_flighttrack)
 
-        listItem = msui_mainwindow.QFlightTrackListWidgetItem(wp_model, self.list_flighttrack)
-        listItem.setFlags(QtCore.Qt.ItemIsSelectable | QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsUserCheckable)
-        if not self.flighttrack_added:
-            self.flighttrack_added = True
-        listItem.setCheckState(QtCore.Qt.Unchecked)
-        if not self.flighttrack_added:
-            self.flighttrack_added = True
-
-        # Show flighttrack color icon
-        listItem.setIcon(self.show_color_icon(self.get_color(wp_model)))
+        with QtCore.QSignalBlocker(self.list_flighttrack):
+            listItem = msui_mainwindow.QFlightTrackListWidgetItem(wp_model, self.list_flighttrack)
+            listItem.setFlags(QtCore.Qt.ItemIsSelectable | QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsUserCheckable)
+            listItem.setCheckState(QtCore.Qt.Unchecked)
+            # Show flighttrack color icon
+            listItem.setIcon(self.show_color_icon(self.get_color(wp_model)))
         self.update_flightpath_legend()
 
         return listItem
@@ -425,12 +402,14 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         """
         Select/deselect local operations
         """
-        for i in range(self.list_flighttrack.count()):
-            item = self.list_flighttrack.item(i)
-            if self.active_flight_track is not None and item.flighttrack_model == self.active_flight_track:
-                item.setCheckState(QtCore.Qt.Checked)  # Ensure the active flight track remains checked
-            else:
-                item.setCheckState(state)
+        with QtCore.QSignalBlocker(self.list_flighttrack):
+            for i in range(self.list_flighttrack.count()):
+                item = self.list_flighttrack.item(i)
+                if self.active_flight_track is not None and item.flighttrack_model == self.active_flight_track:
+                    item.setCheckState(QtCore.Qt.Checked)  # Ensure the active flight track remains checked
+                else:
+                    item.setCheckState(state)
+        self.drawInactiveFlighttracks(self.list_flighttrack)
 
     def select_color(self):
         """
@@ -460,13 +439,22 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
             self.labelStatus.setText("Status: No flighttrack selected")
 
     def apply_color(self, wp_model, color):
-        if color.isValid():
+        # The dialog isn't modal: the current item may have changed, or the flight track was closed meanwhile.
+        item = self.flighttrack_item(wp_model)
+        if color.isValid() and item is not None:
             self.dict_flighttrack[wp_model]["color"] = color.getRgbF()
-            self.color_change = True
-            self.list_flighttrack.currentItem().setIcon(self.show_color_icon(self.get_color(wp_model)))
-            self.dict_flighttrack[wp_model]["patch"].update(
-                color=self.dict_flighttrack[wp_model]["color"])
+            with QtCore.QSignalBlocker(self.list_flighttrack):
+                item.setIcon(self.show_color_icon(self.get_color(wp_model)))
+            if self.dict_flighttrack[wp_model]["patch"] is not None:
+                self.dict_flighttrack[wp_model]["patch"].update(
+                    color=self.dict_flighttrack[wp_model]["color"])
             self.update_flightpath_legend()
+
+    def flighttrack_item(self, wp_model):
+        for index in range(self.list_flighttrack.count()):
+            if self.list_flighttrack.item(index).flighttrack_model == wp_model:
+                return self.list_flighttrack.item(index)
+        return None
 
     def get_color(self, wp_model):
         """
@@ -607,11 +595,12 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         """
         Slot to remove flighttrack.
         """
-        # ToDo: Add try..catch block
-        if self.dict_flighttrack[self.list_flighttrack.item(start).flighttrack_model]["patch"] is None:
-            del self.dict_flighttrack[self.list_flighttrack.item(start).flighttrack_model]
-        else:
-            self.dict_flighttrack[self.list_flighttrack.item(start).flighttrack_model]["patch"].remove()
+        wp_model = self.list_flighttrack.item(start).flighttrack_model
+        if self.dict_flighttrack[wp_model]["patch"] is not None:
+            self.dict_flighttrack[wp_model]["patch"].remove()
+        del self.dict_flighttrack[wp_model]
+        self.flightpath_dict.pop(wp_model.name, None)
+        # takeItem emits no itemChanged
         self.list_flighttrack.takeItem(start)
         self.update_flightpath_legend()
 
@@ -630,30 +619,30 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         Activate the selected flighttrack and ensure its visual properties are correctly set.
         """
         font = QtGui.QFont()
-        for i in range(self.list_flighttrack.count()):
-            listItem = self.list_flighttrack.item(i)
-            wp_model = listItem.flighttrack_model
+        with QtCore.QSignalBlocker(self.list_flighttrack):
+            for i in range(self.list_flighttrack.count()):
+                listItem = self.list_flighttrack.item(i)
+                wp_model = listItem.flighttrack_model
 
-            if self.active_flight_track == wp_model:  # active flighttrack
-                listItem.setIcon(self.show_color_icon(self.color))
-                font.setBold(True)
+                if self.active_flight_track == wp_model:  # active flighttrack
+                    listItem.setIcon(self.show_color_icon(self.color))
+                    font.setBold(True)
 
-                # Ensure the patch is updated with the correct attributes
-                if self.dict_flighttrack[wp_model]["patch"] is not None:
-                    self.dict_flighttrack[wp_model]["patch"].remove()
+                    # Ensure the patch is updated with the correct attributes
+                    if self.dict_flighttrack[wp_model]["patch"] is not None:
+                        self.dict_flighttrack[wp_model]["patch"].remove()
 
-                if listItem.checkState() == QtCore.Qt.Unchecked:
-                    listItem.setCheckState(QtCore.Qt.Checked)
-                    self.set_activate_flag()
-                listItem.setFlags(listItem.flags() & ~QtCore.Qt.ItemIsUserCheckable)  # make activated track uncheckable
-            else:
-                listItem.setIcon(self.show_color_icon(self.get_color(wp_model)))
-                font.setBold(False)
-                listItem.setFlags(listItem.flags() | QtCore.Qt.ItemIsUserCheckable)
-            self.set_activate_flag()
-            listItem.setFont(font)
+                    if listItem.checkState() == QtCore.Qt.Unchecked:
+                        listItem.setCheckState(QtCore.Qt.Checked)
+                    # make activated track uncheckable
+                    listItem.setFlags(listItem.flags() & ~QtCore.Qt.ItemIsUserCheckable)
+                else:
+                    listItem.setIcon(self.show_color_icon(self.get_color(wp_model)))
+                    font.setBold(False)
+                    listItem.setFlags(listItem.flags() | QtCore.Qt.ItemIsUserCheckable)
+                listItem.setFont(font)
         self.update_line_properties_state()
-        self.flagop()
+        self.drawInactiveFlighttracks(self.list_flighttrack)
         if self.operations is not None:
             self.operations.draw_inactive_operations()
 
@@ -709,29 +698,23 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         # Update the legend after drawing the flight tracks
         self.update_flightpath_legend()
 
-    def set_activate_flag(self):
-        if not self.flighttrack_added:
-            self.flighttrack_activated = True
-
     def deactivate_all_flighttracks(self):
         """
         Remove all flighttrack patches from topview canvas and make flighttracks userCheckable.
         """
         # it is drawn as an inactive flight track, with its latest changes
         self.update_last_flighttrack()
-        for index in range(self.list_flighttrack.count()):
-            listItem = self.list_flighttrack.item(index)
+        self.set_listControl(True, False)
+        with QtCore.QSignalBlocker(self.list_flighttrack):
+            for index in range(self.list_flighttrack.count()):
+                listItem = self.list_flighttrack.item(index)
+                listItem.setFlags(listItem.flags() | QtCore.Qt.ItemIsUserCheckable)
+                listItem.setIcon(self.show_color_icon(self.get_color(listItem.flighttrack_model)))
 
-            self.set_listControl(True, False)
-
-            self.set_activate_flag()
-            listItem.setFlags(listItem.flags() | QtCore.Qt.ItemIsUserCheckable)
-            listItem.setIcon(self.show_color_icon(self.get_color(listItem.flighttrack_model)))
-
-            if listItem.flighttrack_model == self.active_flight_track:
-                font = QtGui.QFont()
-                font.setBold(False)
-                listItem.setFont(font)
+                if listItem.flighttrack_model == self.active_flight_track:
+                    font = QtGui.QFont()
+                    font.setBold(False)
+                    listItem.setFont(font)
 
         self.active_flight_track = None
 
@@ -889,7 +872,8 @@ class MultipleFlightpathOperations:
                 listItem.setFont(font)
         self.update_line_properties_state()
         self.draw_inactive_operations()
-        self.parent.flagop()
+        # the local flight track that was active is drawn as an inactive one
+        self.parent.drawInactiveFlighttracks(self.parent.list_flighttrack)
 
     def update_line_properties_state(self):
         """
@@ -1004,12 +988,14 @@ class MultipleFlightpathOperations:
         """
         select/deselect mscolab operations
         """
-        for i in range(self.list_operation_track.count()):
-            item = self.list_operation_track.item(i)
-            if self.active_op_id is not None and item.op_id == self.active_op_id:
-                item.setCheckState(QtCore.Qt.Checked)  # Ensure the active flight track remains checked
-            else:
-                item.setCheckState(state)
+        with QtCore.QSignalBlocker(self.list_operation_track):
+            for i in range(self.list_operation_track.count()):
+                item = self.list_operation_track.item(i)
+                if self.active_op_id is not None and item.op_id == self.active_op_id:
+                    item.setCheckState(QtCore.Qt.Checked)  # Ensure the active flight track remains checked
+                else:
+                    item.setCheckState(state)
+        self.draw_inactive_operations()
 
     def select_color(self):
         """
@@ -1030,15 +1016,23 @@ class MultipleFlightpathOperations:
                 self.parent.labelStatus.setText("Status: Check Mark the flighttrack to change its color.")
 
     def apply_color(self, op_id, color):
-        # the dialog isn't modal, the operation may have been removed meanwhile
-        if color.isValid() and op_id in self.dict_operations:
+        # The dialog isn't modal: the current item may have changed, or the operation was removed meanwhile.
+        item = self.operation_item(op_id)
+        if color.isValid() and item is not None:
             self.dict_operations[op_id]["color"] = color.getRgbF()
             with QtCore.QSignalBlocker(self.list_operation_track):
-                self.list_operation_track.currentItem().setIcon(self.show_color_icon(self.get_color(op_id)))
-            self.dict_operations[op_id]["patch"].update(
-                color=self.dict_operations[op_id]["color"],
-                linewidth=self.dict_operations[op_id]["linewidth"])
+                item.setIcon(self.show_color_icon(self.get_color(op_id)))
+            if self.dict_operations[op_id]["patch"] is not None:
+                self.dict_operations[op_id]["patch"].update(
+                    color=self.dict_operations[op_id]["color"],
+                    linewidth=self.dict_operations[op_id]["linewidth"])
             self.update_operation_legend()
+
+    def operation_item(self, op_id):
+        for index in range(self.list_operation_track.count()):
+            if self.list_operation_track.item(index).op_id == op_id:
+                return self.list_operation_track.item(index)
+        return None
 
     def get_color(self, op_id):
         """
@@ -1058,13 +1052,8 @@ class MultipleFlightpathOperations:
         if self.active_op_id not in self.dict_operations:
             return
         self.dict_operations[self.active_op_id]["color"] = color
-
-        for index in range(self.list_operation_track.count()):
-            if self.list_operation_track.item(index).op_id == self.active_op_id:
-                with QtCore.QSignalBlocker(self.list_operation_track):
-                    self.list_operation_track.item(index).setIcon(
-                        self.show_color_icon(self.get_color(self.active_op_id)))
-                break
+        with QtCore.QSignalBlocker(self.list_operation_track):
+            self.operation_item(self.active_op_id).setIcon(self.show_color_icon(self.get_color(self.active_op_id)))
         self.update_operation_legend()
 
     def logout_mscolab(self):

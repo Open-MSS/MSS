@@ -1295,6 +1295,42 @@ class Test_Mscolab:
         dialog.color_selected.emit(QtGui.QColor("red"))
         dialog.close()
 
+    @pytest.mark.parametrize("current", ["other", "none"])
+    def test_multiple_flightpath_dock_colour_goes_to_the_operation_it_was_chosen_for(self, qtbot, current):
+        """
+        The colour dialog isn't modal: the colour went to the item current when it was chosen, or raised without one
+        """
+        from mslib.msui.utils.colordialog import CustomColorDialog
+        self._add_operation_for_user("second")
+        self._add_operation_for_user("third")
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        operations = self._dock_operations(topview)
+        chosen = operations[self.window.mscolab.get_op_id("second")]
+        other = operations[self.window.mscolab.get_op_id("third")]
+        chosen.setCheckState(QtCore.Qt.Checked)
+        dock.list_operation_track.setCurrentItem(chosen)
+        dock.operations.select_color()
+        dialog = dock.findChild(CustomColorDialog)
+        other_icon = other.icon().pixmap(20, 10).toImage().pixelColor(5, 5)
+        dock.list_operation_track.setCurrentItem(other if current == "other" else None)
+        dialog.color_selected.emit(QtGui.QColor("red"))
+        dialog.close()
+        assert dock.operations.get_color(chosen.op_id) == QtGui.QColor("red").getRgbF()
+        assert chosen.icon().pixmap(20, 10).toImage().pixelColor(5, 5) == QtGui.QColor("red")
+        assert other.icon().pixmap(20, 10).toImage().pixelColor(5, 5) == other_icon
+
+    def test_multiple_flightpath_dock_select_all_operations_draws_once(self, qtbot):
+        """'Select all' drew the operations once per item"""
+        self._add_operation_for_user("second")
+        self._add_operation_for_user("third")
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        with self._count_operation_draws() as drawn:
+            dock.cbSlectAll2.setCheckState(QtCore.Qt.Checked)
+        assert drawn.call_count == 1
+        assert all(item.checkState() == QtCore.Qt.Checked for item in self._dock_operations(topview).values())
+
     @pytest.mark.parametrize("activation", ["double-click", "enter"])
     def test_multiple_flightpath_dock_draws_the_last_local_flight_track_as_it_was(self, qtbot, activation):
         """
@@ -1348,13 +1384,14 @@ class Test_Mscolab:
         assert dock.flightpath_dict[self.operation_name][0] == (1.0, 0.0, 0.0, 1.0)
 
     def test_multiple_flightpath_dock_adding_a_flight_track_after_logout(self, qtbot):
-        """Adding a local flight track after a logout raised in the dock's worker (#3356 review)"""
+        """Adding a local flight track after a logout raised in the dock (#3356 review)"""
         topview = self._login_with_multiple_flightpath_topview(qtbot)
         dock = topview.docks[5].widget()
         self.window.mscolab.logout()
         qtbot.wait_until(lambda: self.window.usernameLabel.text() == "User")
-        with qtbot.wait_signal(dock.multipleflightrack_worker.finished):
-            self.window.create_new_flight_track()
+        listed = dock.list_flighttrack.count()
+        self.window.create_new_flight_track()
+        qtbot.wait_until(lambda: dock.list_flighttrack.count() == listed + 1)
 
     def test_marked_bold_only_in_multiple_flight_path_operations_for_active_operation(self, qtbot):
         """
