@@ -352,7 +352,7 @@ def test_draws_once_per_check_of_the_user(main_window, qtbot):
 
 
 @pytest.mark.parametrize("meanwhile", ["another item is current", "no item is current", "closed", "activated"])
-def test_colour_dialog_open_meanwhile(main_window, meanwhile):
+def test_colour_dialog_open_meanwhile(main_window, qtbot, meanwhile):
     """
     The colour dialog isn't modal. The colour went to the item current when it was chosen, raised without one, went
     to another item after the flight track was closed, and to a flight track activated meanwhile, which shows the
@@ -372,7 +372,7 @@ def test_colour_dialog_open_meanwhile(main_window, meanwhile):
         flight_tracks.setCurrentItem(None)
     elif meanwhile == "closed":
         close_flight_track_at_index(main_window, 1)
-        assert flight_tracks.count() == 1
+        qtbot.wait_until(lambda: flight_tracks.count() == 1)
         flight_tracks.setCurrentRow(0)
     else:
         activate_flight_track_at_index(main_window, 1)

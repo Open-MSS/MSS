@@ -888,10 +888,11 @@ class Test_Mscolab:
         self._login(qtbot, emailid=self.userdata[0], password=self.userdata[2])
         qtbot.wait_until(lambda: self.window.usernameLabel.text() == self.userdata[1])
         assert dock.operations is not None
-        assert topview.receivers(topview.signal_activate_operation) == 1
+        with mock.patch.object(mf.MultipleFlightpathOperations, "get_op_id") as get_op_id:
+            self._activate_operation_at_index(0)
+        assert get_op_id.call_count == 1
         self.window.mscolab.logout()
         assert dock.operations is None
-        assert topview.receivers(topview.signal_activate_operation) == 0
 
     def _process_queued(self, qtbot):
         # queued slots, e.g. the dock's reconcile with the main list, run before a timer of 0 ms

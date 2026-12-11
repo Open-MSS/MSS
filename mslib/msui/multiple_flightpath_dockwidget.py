@@ -174,9 +174,6 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
             self.color = ft_settings_dict["colour_ft_vertices"]
         else:
             self.color = self.get_random_color()
-        self.obb = []
-        # (signal, slot) pairs connect_mscolab_server made, logout disconnects exactly these (#3339)
-        self._mscolab_connections = []
 
         self.operations = None
         self.operation_list = False
@@ -198,22 +195,28 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         self.labelStatus.setText("Status: Select a flighttrack/operation")
 
         # Connect Signals and Slots
-        # Queued: rowsInserted comes from the item's constructor, before the item knows its flight track.
-        self.listFlightTracks.model().rowsInserted.connect(self.flighttrackAdded, QtCore.Qt.QueuedConnection)
-        self.listFlightTracks.model().rowsRemoved.connect(self.flighttrackRemoved)
-        # The dock lists the operations of the main list. A reload clears the main list, fills it row by row and
-        # filters it: the dock compares once, with the result.
+        # The dock lists the flight tracks and operations of the main window's lists. It compares once per change,
+        # with the result: a reload clears a list, fills it row by row and filters it, and rowsInserted comes from
+        # an item's constructor, before the item knows its flight track.
         self._reconcile_timer = QtCore.QTimer(self)
         self._reconcile_timer.setSingleShot(True)
         self._reconcile_timer.setInterval(0)
-        self._reconcile_timer.timeout.connect(self.reconcile_operations)
-        operations_model = self.listOperationsMSC.model()
-        for signal in (operations_model.rowsInserted, operations_model.rowsRemoved, operations_model.modelReset):
-            signal.connect(self.operations_changed)
+        self._reconcile_timer.timeout.connect(self.reconcile)
+        for main_list in (self.listFlightTracks, self.listOperationsMSC):
+            model = main_list.model()
+            for signal in (model.rowsInserted, model.rowsRemoved, model.modelReset):
+                signal.connect(self.lists_changed)
         self.ui.signal_activate_flighttrack1.connect(self.get_active)
-        # The dock changes its items only with the list's signals blocked, so itemChanged is always a check by the
+        # The dock changes its items only with the lists' signals blocked, so itemChanged is always a check by the
         # user (#3334).
         self.list_flighttrack.itemChanged.connect(self.item_changed)
+        # Connected once, they do nothing while logged out: connecting them at every login connected them again,
+        # logout disconnected only some (#3339).
+        self.ui.signal_activate_operation.connect(self.update_op_id)
+        self.ui.signal_logout_mscolab.connect(self.logout)
+        self.list_operation_track.itemClicked.connect(self.operation_clicked)
+        self.list_operation_track.itemChanged.connect(self.operation_checked)
+        self.cbSlectAll2.stateChanged.connect(self.select_all_operations)
 
         self.pushButton_color.clicked.connect(self.select_color)
         self.ui.signal_ft_vertices_color_change.connect(self.ft_vertices_color)
@@ -243,15 +246,10 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
     @QtCore.pyqtSlot()
     def logout(self):
         if self.operations is not None:
-            # disconnected first, so that a failure below leaves no connection behind
-            for signal, slot in self._mscolab_connections:
-                signal.disconnect(slot)
-            self._mscolab_connections = []
             self.operations.logout_mscolab()
             self.operations = None
             self.flighttrack_list = True
             self.operation_list = False
-            self.obb.clear()
         # the main window activates a local flight track (#3373)
         self.active_op_id = None
 
@@ -268,24 +266,27 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
                                                        self.list_operation_track,
                                                        self.active_op_id,
                                                        self.listOperationsMSC, self.view)
-        self.obb.append(self.operations)
 
-        # Recorded, so that logout disconnects exactly these: every login connects them anew (#3339).
-        self._mscolab_connections = [
-            # Signal emitted, on activation of operation from MSUI
-            (self.ui.signal_activate_operation, self.update_op_id),
-            # deactivate vice versa selection of Operation or Flight Track
-            (self.list_operation_track.itemClicked, self.operations.listOperations_itemClicked),
-            # Mscolab Server logout
-            (self.ui.signal_logout_mscolab, self.logout),
-        ]
-        for signal, slot in self._mscolab_connections:
-            signal.connect(slot)
+    def operation_clicked(self):
+        if self.operations is not None:
+            self.operations.listOperations_itemClicked()
 
-    def operations_changed(self):
+    def operation_checked(self):
+        if self.operations is not None:
+            self.operations.draw_inactive_operations()
+
+    def select_all_operations(self, state):
+        if self.operations is not None:
+            self.operations.selectAll(state)
+
+    def lists_changed(self):
         self._reconcile_timer.start()
 
-    def reconcile_operations(self):
+    def reconcile(self):
+        """
+        Lists the flight tracks and the operations of the main window's lists
+        """
+        self.reconcile_flight_tracks()
         if self.operations is not None:
             self.operations.reconcile()
 
@@ -303,12 +304,20 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
     def main_flight_tracks(self):
         return [self.listFlightTracks.item(row).flighttrack_model for row in range(self.listFlightTracks.count())]
 
-    def flighttrackAdded(self, parent, start, end):
-        """
-        Slot to add flighttrack.
-        """
-        # Queued: flight tracks may have been added or closed since rowsInserted, so its rows aren't used.
-        added = [wp_model for wp_model in self.main_flight_tracks() if wp_model not in self.dict_flighttrack]
+    def reconcile_flight_tracks(self):
+        main = self.main_flight_tracks()
+        for row in reversed(range(self.list_flighttrack.count())):
+            wp_model = self.list_flighttrack.item(row).flighttrack_model
+            if wp_model in main:
+                continue
+            if self.dict_flighttrack[wp_model]["patch"] is not None:
+                self.dict_flighttrack[wp_model]["patch"].remove()
+            del self.dict_flighttrack[wp_model]
+            self.flightpath_dict.pop(wp_model.name, None)
+            # takeItem emits no itemChanged
+            self.list_flighttrack.takeItem(row)
+            self.update_flightpath_legend()
+        added = [wp_model for wp_model in main if wp_model not in self.dict_flighttrack]
         for wp_model in added:
             self.create_list_item(wp_model)
         if added:
@@ -333,13 +342,15 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
 
     @QtCore.pyqtSlot(int)
     def update_op_id(self, op_id):
+        if self.operations is None:
+            return
         # also activated by Enter or a new or unarchived operation, not only by a double-click
         self.deactivate_all_flighttracks()
         # the main list may have got it just now, before the dock compared
         self.operations.list_operation(op_id)
         self.operations.get_op_id(op_id)
         # the one that was active may be one the main list doesn't show
-        self.operations_changed()
+        self.lists_changed()
 
     @QtCore.pyqtSlot(ft.WaypointsTableModel)
     def get_active(self, active_flighttrack):
@@ -349,7 +360,7 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         if self.operations is not None:
             self.operations.deactivate_all_operations()
             # the one that was active may be one the main list doesn't show
-            self.operations_changed()
+            self.lists_changed()
         self.activate_flighttrack()
 
     def save_waypoint_model_data(self, wp_model, listWidget):
@@ -444,15 +455,14 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
     def apply_color(self, wp_model, color):
         # The dialog isn't modal: the current item may have changed, or the flight track was closed or activated
         # meanwhile; the active one shows the colour of the options, as select_color says.
-        item = self.flighttrack_item(wp_model)
-        if color.isValid() and item is not None and wp_model is not self.active_flight_track:
-            self.dict_flighttrack[wp_model]["color"] = color.getRgbF()
-            with QtCore.QSignalBlocker(self.list_flighttrack):
-                item.setIcon(self.show_color_icon(self.get_color(wp_model)))
-            if self.dict_flighttrack[wp_model]["patch"] is not None:
-                self.dict_flighttrack[wp_model]["patch"].update(
-                    color=self.dict_flighttrack[wp_model]["color"])
-            self.update_flightpath_legend()
+        if not color.isValid() or wp_model not in self.dict_flighttrack or wp_model is self.active_flight_track:
+            return
+        self.dict_flighttrack[wp_model]["color"] = color.getRgbF()
+        with QtCore.QSignalBlocker(self.list_flighttrack):
+            self.flighttrack_item(wp_model).setIcon(self.show_color_icon(self.get_color(wp_model)))
+        if self.dict_flighttrack[wp_model]["patch"] is not None:
+            self.dict_flighttrack[wp_model]["patch"].update(color=self.dict_flighttrack[wp_model]["color"])
+        self.update_flightpath_legend()
 
     def flighttrack_item(self, wp_model):
         for index in range(self.list_flighttrack.count()):
@@ -594,24 +604,6 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
 
         # Update the legend in the view with the filtered flightpath_dict
         self.view.update_flightpath_legend(self.flightpath_dict)
-
-    def flighttrackRemoved(self, parent, start, end):
-        """
-        Slot to remove flighttrack.
-        """
-        # The dock may not list a new flight track yet, its rows can differ from the main list's.
-        remaining = self.main_flight_tracks()
-        for row in reversed(range(self.list_flighttrack.count())):
-            wp_model = self.list_flighttrack.item(row).flighttrack_model
-            if wp_model in remaining:
-                continue
-            if self.dict_flighttrack[wp_model]["patch"] is not None:
-                self.dict_flighttrack[wp_model]["patch"].remove()
-            del self.dict_flighttrack[wp_model]
-            self.flightpath_dict.pop(wp_model.name, None)
-            # takeItem emits no itemChanged
-            self.list_flighttrack.takeItem(row)
-        self.update_flightpath_legend()
 
     def update_last_flighttrack(self):
         """
@@ -782,14 +774,6 @@ class MultipleFlightpathOperations:
         self.listOperationsMSC = listOperationsMSC
 
         self.reconcile()
-
-        # The dock changes its items only with the list's signals blocked, so itemChanged is always a check
-        # by the user (#3334).
-        self.list_operation_track.itemChanged.connect(self.item_changed)
-        self.parent.cbSlectAll2.stateChanged.connect(self.selectAll)
-
-    def item_changed(self):
-        self.draw_inactive_operations()
 
     def reconcile(self):
         """
@@ -975,19 +959,18 @@ class MultipleFlightpathOperations:
         self.create_operation(op_id, wp_model)
 
     def remove_operation(self, op_id):
-        for index in range(self.list_operation_track.count()):
-            listItem = self.list_operation_track.item(index)
-            if listItem.op_id == op_id:
-                if self.dict_operations[op_id]["patch"] is not None:
-                    self.dict_operations[op_id]["patch"].remove()
-                del self.dict_operations[op_id]
-                self.parent.flightpath_dict.pop(listItem.flighttrack_model.name, None)
-                # takeItem emits no itemChanged
-                self.list_operation_track.takeItem(index)
-                if op_id == self.active_op_id:
-                    self.active_op_id = None
-                self.update_operation_legend()
-                break
+        item = self.operation_item(op_id)
+        if item is None:
+            return
+        if self.dict_operations[op_id]["patch"] is not None:
+            self.dict_operations[op_id]["patch"].remove()
+        del self.dict_operations[op_id]
+        self.parent.flightpath_dict.pop(item.flighttrack_model.name, None)
+        # takeItem emits no itemChanged
+        self.list_operation_track.takeItem(self.list_operation_track.row(item))
+        if op_id == self.active_op_id:
+            self.active_op_id = None
+        self.update_operation_legend()
 
     def deactivate_all_operations(self):
         """
@@ -1043,16 +1026,14 @@ class MultipleFlightpathOperations:
         # these operations; the next login lists its own in the same list.
         if not color.isValid() or op_id not in self.dict_operations or op_id == self.active_op_id:
             return
-        item = self.operation_item(op_id)
-        if item is not None:
-            self.dict_operations[op_id]["color"] = color.getRgbF()
-            with QtCore.QSignalBlocker(self.list_operation_track):
-                item.setIcon(self.show_color_icon(self.get_color(op_id)))
-            if self.dict_operations[op_id]["patch"] is not None:
-                self.dict_operations[op_id]["patch"].update(
-                    color=self.dict_operations[op_id]["color"],
-                    linewidth=self.dict_operations[op_id]["linewidth"])
-            self.update_operation_legend()
+        self.dict_operations[op_id]["color"] = color.getRgbF()
+        with QtCore.QSignalBlocker(self.list_operation_track):
+            self.operation_item(op_id).setIcon(self.show_color_icon(self.get_color(op_id)))
+        if self.dict_operations[op_id]["patch"] is not None:
+            self.dict_operations[op_id]["patch"].update(
+                color=self.dict_operations[op_id]["color"],
+                linewidth=self.dict_operations[op_id]["linewidth"])
+        self.update_operation_legend()
 
     def operation_item(self, op_id):
         for index in range(self.list_operation_track.count()):
@@ -1083,25 +1064,20 @@ class MultipleFlightpathOperations:
         self.update_operation_legend()
 
     def logout_mscolab(self):
-        a = self.list_operation_track.count() - 1
-        while a >= 0:
-            if self.dict_operations[self.list_operation_track.item(0).op_id]['patch'] is None:
-                del self.dict_operations[self.list_operation_track.item(0).op_id]
-            else:
-                self.dict_operations[self.list_operation_track.item(0).op_id]['patch'].remove()
-            self.list_operation_track.takeItem(0)
-            a -= 1
+        for entry in self.dict_operations.values():
+            if entry["patch"] is not None:
+                entry["patch"].remove()
+        # clear emits no itemChanged
+        self.list_operation_track.clear()
 
         # Clears the flight tracks' legend entries too; the logout activates a local flight track, which rebuilds them
         self.parent.flightpath_dict.clear()
 
-        # Uncheck the "Select All" checkbox
-        self.parent.cbSlectAll2.setChecked(False)
+        # Uncheck the "Select All" checkbox, there is nothing to select
+        with QtCore.QSignalBlocker(self.parent.cbSlectAll2):
+            self.parent.cbSlectAll2.setChecked(False)
         self.parent.labelStatus.setText("Status: Select a flighttrack/operation")
 
-        # its own connections only (#3339)
-        self.list_operation_track.itemChanged.disconnect(self.item_changed)
-        self.parent.cbSlectAll2.stateChanged.disconnect(self.selectAll)
         self.mscolab_server_url = None
         self.token = None
         self.dict_operations = {}
