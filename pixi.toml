@@ -227,8 +227,9 @@ pywin32 = "*"
 # tutorials.zip. ffmpeg comes with this environment via opencv. With no arguments
 # it shrinks every <name>_<date>.mp4 in tutorials/recordings/ in place; pass files
 # or --crf / --preset to tune. run_isolated.py also calls this automatically after
-# a clean recording unless MSS_TUTORIAL_SHRINK is set to a false value.
-shrink-videos = "python -m tutorials.utils.video"
+# a clean recording unless MSS_TUTORIAL_SHRINK is set to a false value. It runs as a
+# script, so tutorials.utils (pyautogui, which needs a display) is not imported.
+shrink-videos = "python tutorials/utils/video.py"
 
 [feature.docs.dependencies]
 sphinx = "*"

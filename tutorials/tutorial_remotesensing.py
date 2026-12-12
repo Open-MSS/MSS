@@ -22,9 +22,10 @@
     limitations under the License.
 """
 import argparse
+import sys
 import pyautogui as pag
 
-from tutorials.utils import (start, msui_full_screen_and_open_first_view,
+from tutorials.utils import (close_window, start, msui_full_screen_and_open_first_view,
                              create_tutorial_images, select_listelement, find_and_click_picture, zoom_in,
                              add_waypoints_to_topview, move_and_setup_layerchooser, move_window,
                              focus_msui_main_window, focus_window)
@@ -83,7 +84,11 @@ def automate_rs():
     # raise the main window, Alt+F4, move focus to Yes (Left) and activate with Space
     # (Enter would fire the default No).
     focus_msui_main_window()
-    pag.hotkey('alt', 'f4')
+    # Alt+F4 does nothing on macOS; quit the application with Command+Q there.
+    if sys.platform == 'darwin':
+        pag.hotkey('command', 'q')
+    else:
+        pag.hotkey('alt', 'f4')
     pag.sleep(2)
     pag.press('left')
     pag.sleep(1)
@@ -118,7 +123,7 @@ def _load_wms_layer(topview):
     # remote sensing controls. Raise it first (the retrieve click moved focus to the
     # dock) so Alt+F4 lands on it.
     focus_window('Layer List', exact=False)
-    pag.hotkey('alt', 'f4')
+    close_window(confirm=False)
     pag.sleep(2)
 
 

@@ -55,6 +55,7 @@ if sys.platform == "win32":
     import win32con
     import win32event
     import win32gui
+    import win32job
     import win32process
     import win32service
 
@@ -90,6 +91,21 @@ def _terminate(hprocess, exit_code):
     win32event.WaitForSingleObject(hprocess, 10000)
 
 
+def _create_kill_on_close_job():
+    """
+    Create a Job Object whose processes all end when it is terminated or closed.
+
+    The tutorial coordinator starts the GUI, automation, recorder and demo servers
+    as child processes; Windows does not end those with their parent. Running the
+    coordinator in this job lets the launcher stop the whole tree at once.
+    """
+    job = win32job.CreateJobObject(None, "")
+    info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
+    info["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, info)
+    return job
+
+
 def _maybe_shrink_latest(since):
     """
     Shrink the recording a clean run just produced (H.264, ~95 % smaller).
@@ -98,7 +114,7 @@ def _maybe_shrink_latest(since):
     is outside the timed wait loop and cannot be truncated by the finalize grace.
     Picks the newest cleanly-named ``<name>_<date>.mp4`` in recordings/ touched
     during this run (not the raw ``REC_*`` nor ``last_recording.mp4``) and shrinks
-    it in place via ``python -m tutorials.utils.video``. Skipped when
+    it in place via ``python tutorials/utils/video.py``. Skipped when
     MSS_TUTORIAL_SHRINK is a false value.
     """
     if os.environ.get("MSS_TUTORIAL_SHRINK", "1").strip().lower() in ("0", "false", "no", "off"):
@@ -120,7 +136,10 @@ def _maybe_shrink_latest(since):
     if latest is None:
         return
     print(f"Shrinking {os.path.basename(latest)} ...")
-    subprocess.run([sys.executable, "-m", "tutorials.utils.video", latest], cwd=repo_root, check=False)
+    # Run video.py as a script: "-m tutorials.utils.video" would first import the GUI
+    # helpers in tutorials.utils (pyautogui, Qt), which the encode does not need.
+    video_py = os.path.join(repo_root, "tutorials", "utils", "video.py")
+    subprocess.run([sys.executable, video_py, latest], cwd=repo_root, check=False)
 
 
 def run_isolated(module="tutorials.tutorial_waypoints", desktop_name="MSSTutorial",
@@ -136,6 +155,7 @@ def run_isolated(module="tutorials.tutorial_waypoints", desktop_name="MSSTutoria
 
     switched = False
     hprocess = None
+    job = None
     try:
         hdesk.SwitchDesktop()
         switched = True
@@ -177,8 +197,14 @@ def run_isolated(module="tutorials.tutorial_waypoints", desktop_name="MSSTutoria
         si.lpDesktop = desktop_name
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         cmd = f'"{sys.executable}" -m {module} --no-dry-run --duration {rec_duration}'
+        # Start it suspended and put it into a kill-on-close job before it runs, so
+        # every process it spawns (GUI, automation, recorder, servers) is in the job
+        # too and can be stopped together below -- also when the run is aborted.
+        job = _create_kill_on_close_job()
         hprocess, hthread, pid, _tid = win32process.CreateProcess(
-            None, cmd, None, None, False, 0, None, repo_root, si)
+            None, cmd, None, None, False, win32process.CREATE_SUSPENDED, None, repo_root, si)
+        win32job.AssignProcessToJobObject(job, hprocess)
+        win32process.ResumeThread(hthread)
         print(f"Running {module} on isolated desktop {desktop_name!r} "
               f"(pid {pid}); original desktop will be restored after.")
 
@@ -218,6 +244,14 @@ def run_isolated(module="tutorials.tutorial_waypoints", desktop_name="MSSTutoria
                 _terminate(hprocess, 1)
                 break
     finally:
+        # Stop whatever is left of the tutorial's process tree (on a timeout abort the
+        # GUI and the demo servers; after a clean finish usually nothing), so no
+        # process keeps running on the hidden desktop or holds the server ports.
+        if job is not None:
+            try:
+                win32job.TerminateJobObject(job, 0)
+            except pywintypes.error:
+                pass
         # Always return the user to their original desktop. The desktop/process
         # handles are pywin32 PyHANDLEs and close themselves when garbage
         # collected, so no explicit CloseHandle/CloseDesktop is needed.

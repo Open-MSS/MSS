@@ -320,6 +320,13 @@ class ScreenRecorder:
                     time.sleep(wait_ms / 1000)
                 # exit after duration of seconds anyway
                 if datetime.datetime.now() >= future_date_after_120seconds:
+                    # Without window detection (Linux/macOS) reaching the duration is the
+                    # normal end of a recording, so it counts as complete and gets the
+                    # tutorial name. On Windows the GUI closing marks the clean finish; a
+                    # run that hits the cap there is incomplete and keeps REC_ (as does a
+                    # run stopped by the freeze watchdog on any platform).
+                    if not win_detect:
+                        self.finished_cleanly = True
                     break
 
     def stop_capture(self):
@@ -331,9 +338,10 @@ class ScreenRecorder:
         self.end_rec_time = time.time()
         print(f".\n.\n.\n.\nFinished Recording in {self.end_rec_time - self.start_rec_time} seconds!")
         self.recorded_video.release()
-        # On a clean finish (the tutorial closed its GUI itself), rename the recording
-        # from REC_<datetime> to <tutorial>_<datetime>, keeping the timestamp. A
-        # stuck/crashed/duration-capped run keeps the REC_ name.
+        # On a clean finish (Windows: the tutorial closed its GUI itself; Linux/macOS:
+        # the duration was reached), rename the recording from REC_<datetime> to
+        # <tutorial>_<datetime>, keeping the timestamp. A stuck/crashed run, and on
+        # Windows a duration-capped one, keeps the REC_ name.
         if self.finished_cleanly and self.tutorial_name:
             new_name = f"{self.tutorial_name}_{self.file_name[len('REC_'):]}"
             try:

@@ -26,6 +26,7 @@ import argparse
 import os.path
 import pyautogui as pag
 import shutil
+import sys
 import tempfile
 
 from tutorials.utils import (start, msui_full_screen_and_open_first_view,
@@ -115,9 +116,11 @@ def automate_performance():
     # briefly steals the foreground, so the dialog is not focused when an Enter fires
     # straight after -- the Enter then misses and the modal dialog stays open. Re-focus
     # the dialog and press Enter (activates the default "Open" button) until it closes.
-    type_path(ftml_path, clear=True, key=None)
+    # window_exists only works on Windows (it is always False elsewhere), so on the
+    # other platforms submit the path with the usual Enter right away.
+    type_path(ftml_path, clear=True, key=None if sys.platform == 'win32' else ENTER)
     pag.sleep(2)
-    for _ in range(8):
+    for _ in range(8 if sys.platform == 'win32' else 0):
         if not window_exists('Import Flight Track'):
             break
         focus_window('Import Flight Track', exact=False, sleep=1)
@@ -208,7 +211,7 @@ def _load_wms_layer(topview):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument("--duration", type=int, default=114,
+    parser.add_argument("--duration", type=int, default=240,
                         help="estimated time for the tutorial in seconds")
     parser.add_argument("--no-dry-run", action="store_false", dest="dry_run",
                         help="default: no recording")

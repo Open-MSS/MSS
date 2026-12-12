@@ -62,12 +62,14 @@ def automate_hexagoncontrol():
     tableview = load_settings_qsettings('tableview', {"os_screen_region": (0, 0, 0, 0)})
     create_tutorial_images()
 
-    # Entering Centre Latitude and Centre Longitude of Delhi around which hexagon will be drawn
-    find_and_click_picture('tableviewwindow-000-degn.png',
+    # Entering Centre Latitude and Centre Longitude of Delhi around which hexagon will be drawn.
+    # The numeric field images are named after the displayed value, which depends on the
+    # locale's decimal separator (comma: 000-degn, dot: 0-00-degn); both names are tried.
+    find_and_click_picture(('tableviewwindow-000-degn.png', 'tableviewwindow-0-00-degn.png'),
                            '0.00 degN not found',
                            region=tableview["os_screen_region"])
     type_and_key('28.57')
-    find_and_click_picture('tableviewwindow-000-dege.png',
+    find_and_click_picture(('tableviewwindow-000-dege.png', 'tableviewwindow-0-00-dege.png'),
                            '0.00 degE not found',
                            region=tableview["os_screen_region"])
     type_and_key('77.10')
@@ -76,7 +78,7 @@ def automate_hexagoncontrol():
                            region=tableview["os_screen_region"])
 
     # Changing the Radius of the hexagon
-    find_and_click_picture('tableviewwindow-20000-km.png', '200 km not found',
+    find_and_click_picture(('tableviewwindow-20000-km.png', 'tableviewwindow-200-00-km.png'), '200 km not found',
                            region=tableview["os_screen_region"])
     type_and_key('500.00')
     create_tutorial_images()
@@ -89,7 +91,7 @@ def automate_hexagoncontrol():
                            region=tableview["os_screen_region"])
 
     # Changing the angle of first point of the hexagon
-    find_and_click_picture('tableviewwindow-000-deg.png', '0.00 deg not found',
+    find_and_click_picture(('tableviewwindow-000-deg.png', 'tableviewwindow-0-00-deg.png'), '0.00 deg not found',
                            region=tableview["os_screen_region"])
     type_and_key('90.00')
 
@@ -98,7 +100,7 @@ def automate_hexagoncontrol():
 
     create_tutorial_images()
     # Changing to a different angle of first point
-    find_and_click_picture('tableviewwindow-9000-deg.png', '90.00 deg not found',
+    find_and_click_picture(('tableviewwindow-9000-deg.png', 'tableviewwindow-90-00-deg.png'), '90.00 deg not found',
                            region=tableview["os_screen_region"])
     type_and_key('120.00')
 

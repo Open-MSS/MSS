@@ -28,7 +28,8 @@ import pyautogui as pag
 
 from tutorials.utils import (start, msui_full_screen_and_open_first_view, create_tutorial_images,
                              select_listelement, find_and_click_picture, type_and_key, type_path, paste_text,
-                             locate_center_on_screen)
+                             locate_center_on_screen,
+                             click_picture_if_present)
 
 from tutorials.utils.platform_keys import platform_keys
 from tutorials.utils.picture import picture
@@ -594,8 +595,9 @@ def _create_user():
     pag.sleep(2)
     # Creating the user logs in automatically; connecting to this (new) server then
     # asks whether to add it to the settings' server list -- confirm with Yes.
-    find_and_click_picture('messagebox-yes.png', 'Update-server-list confirmation (Yes) not found',
-                           confidence=0.7)
+    # The question only appears when the server is not yet in the saved list (a
+    # reused config directory may have it already), so click Yes only if shown.
+    click_picture_if_present('messagebox-yes.png', confidence=0.7)
     pag.sleep(2)
 
 

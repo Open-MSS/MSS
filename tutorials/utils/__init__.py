@@ -32,7 +32,7 @@ import sys
 import time
 import multiprocessing
 import pyautogui as pag
-from pyscreeze import ImageNotFoundException
+from pyscreeze import ImageNotFoundException as _PyscreezeImageNotFound
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import QTimer, QLocale
 
@@ -43,6 +43,10 @@ from tutorials.utils.platform_keys import platform_keys
 from mslib.msui.utils.constants import MSUI_CONFIG_PATH
 
 CTRL, ENTER, WIN, ALT = platform_keys()
+
+# pyautogui (0.9.54) re-raises a pyscreeze miss as its own pyautogui.ImageNotFoundException,
+# which is not a subclass of pyscreeze's; catch both wherever a miss is expected.
+ImageNotFoundException = (_PyscreezeImageNotFound, pag.ImageNotFoundException)
 
 
 def screen_scale():
@@ -95,7 +99,7 @@ def locate_center_on_screen(pic, region=None, confidence=None, retries=6, retry_
             location = pag.locateCenterOnScreen(pic, region=region, confidence=confidence)
             if location is not None:
                 return (location[0] / scale, location[1] / scale)
-        except (ImageNotFoundException, OSError):
+        except ImageNotFoundException + (OSError,):
             pass
         if attempt + 1 < retries:
             pag.sleep(retry_wait)
@@ -106,7 +110,7 @@ def locate_center_on_screen(pic, region=None, confidence=None, retries=6, retry_
             location = pag.locateCenterOnScreen(pic, region=None, confidence=confidence)
             if location is not None:
                 return (location[0] / scale, location[1] / scale)
-        except (ImageNotFoundException, OSError):
+        except ImageNotFoundException + (OSError,):
             pass
     # Final attempt: let pyautogui raise ImageNotFoundException so callers that
     # catch it (find_and_click_picture, zoom_in, ...) behave as before.
@@ -175,14 +179,21 @@ def call_mscolab():
     # enough distinct characters and must not be a published sample value.
     os.environ.setdefault("MSCOLAB_SECRET_KEY",
                           "mss-tutorial-mscolab-demo-secret-key-0123456789-abcdef")
+    # The demo server gets its own, tutorial-owned settings and data directory, so
+    # the reset + seed below can never touch a developer's real MSColab data
+    # (~/mss/colabdata) or database. All paths that DefaultSettings derives from
+    # DATA_DIR at class-definition time (database URI, uploads, SSO, operations)
+    # are set explicitly; changing DATA_DIR alone would not recompute them.
+    import stat
+    import shutil as _shutil
+    import tempfile
+    mscdir = os.path.join(tempfile.gettempdir(), "mscolab_tutorials")
+    colabdata = os.path.join(mscdir, "colabdata")
+
     # The DB seed resets the colabdata directory, which holds git repositories
     # whose packed objects are read-only; on Windows shutil.rmtree then fails with
     # PermissionError and the server never starts. Remove the previous run's data
     # first, clearing the read-only bit so the git objects can be deleted.
-    import stat
-    import shutil as _shutil
-    colabdata = os.path.join(os.path.expanduser("~"), "mss", "colabdata")
-
     def _rm_readonly(func, path, _exc):
         try:
             os.chmod(path, stat.S_IWRITE)
@@ -194,7 +205,23 @@ def call_mscolab():
     # Recreate the (empty) data directory so the seed can create the sqlite
     # database and the per-operation git repositories inside it.
     os.makedirs(colabdata, exist_ok=True)
-    # change of config won't work when it becomes earlier imported
+    settings = {
+        "BASE_DIR": mscdir,
+        "DATA_DIR": colabdata,
+        "OPERATIONS_DATA": os.path.join(colabdata, "filedata"),
+        "SSO_DIR": os.path.join(colabdata, "datasso"),
+        "UPLOAD_FOLDER": os.path.join(colabdata, "uploads"),
+        "SQLALCHEMY_DATABASE_URI": "sqlite:///" + os.path.join(colabdata, "mscolab.db"),
+    }
+    with open(os.path.join(mscdir, "mscolab_settings.py"), "w", encoding="utf-8") as sf:
+        for key, value in settings.items():
+            sf.write(f"{key} = {value!r}\n")
+    # mslib.mscolab.conf imports "mscolab_settings" from sys.path; put ours first.
+    # It must not be imported yet (it would keep the user's settings) -- guard it.
+    sys.path.insert(0, mscdir)
+    sys.modules.pop("mscolab_settings", None)
+    if "mslib.mscolab.conf" in sys.modules:
+        sys.modules["mslib.mscolab.conf"].mscolab_settings.__dict__.update(settings)
     from mslib.mscolab import mscolab
     from mslib.mscolab.app import create_app
     with create_app().app_context():
@@ -252,18 +279,26 @@ def call_mswms():
     mslib/mswms/seed.py). The live public server serves current data, so the
     tutorials must use this local demo server to match.
     """
+    import tempfile
     from pathlib import Path
     from mslib.mswms.seed import DataFiles
-    mss_dir = Path("~/mss").expanduser()
+    # A tutorial-owned directory, so neither a user's own ~/mss/mswms_settings.py
+    # (which create_server_config would keep, and which may lack the demo layers)
+    # is used nor their server configuration is touched.
+    mss_dir = Path(tempfile.gettempdir()) / "mswms_tutorials"
     test_data = mss_dir / "testdata"
     test_data.mkdir(parents=True, exist_ok=True)
     examples = DataFiles(mswms_data_dir=test_data, mswms_server_config_dir=mss_dir)
     examples.create_server_config(detailed_information=True)
-    # Generating the demo netCDF is slow, so only do it once.
-    if not any(test_data.glob("*.nc")):
+    # Generating the demo netCDF is slow, so only do it once. The marker is written
+    # after a complete generation, so an interrupted run is redone next time.
+    complete = mss_dir / ".testdata_complete"
+    if not complete.exists():
         examples.create_data()
-    # The generated mswms_settings.py lives in ~/mss and must be importable.
+        complete.touch()
+    # The generated mswms_settings.py lives in mss_dir and must be importable first.
     sys.path.insert(0, str(mss_dir))
+    sys.modules.pop("mswms_settings", None)
     from mslib.mswms.wms import APP
     APP.run("127.0.0.1", 8081)
 
@@ -471,23 +506,8 @@ def start(target=None, duration=120, dry_run=False, mscolab=False, mswms=False, 
         os.environ["XDG_CACHE_HOME"] = tutdir
         # makes sure the keyboard is set to US
         os.system("setxkbmap -layout us")
-
-        # early
-        if mscolab:
-            mscdir = "/tmp/mscolab_tutorials"
-            if not os.path.isdir(mscdir):
-                os.makedirs(mscdir)
-            settings_file = os.path.join(mscdir, "mscolab_settings.py")
-            with open(settings_file, "w") as sf:
-                sf.write('import os\n')
-                sf.write('\n\n')
-                sf.write(f"BASE_DIR = '{mscdir}'\n")
-                sf.write('DATA_DIR = os.path.join(BASE_DIR, "colabdata")\n')
-                sf.write('OPERATIONS_DATA = os.path.join(DATA_DIR, "filedata")\n')
-                sf.write("DEBUG = True\n")
-
-            os.environ["MSCOLAB_SETTINGS"] = settings_file
-            sys.path.insert(0, mscdir)
+        # The MSColab demo server writes its own tutorial-owned settings and data
+        # directory (see call_mscolab), on every platform.
 
     if target is None:
         return
@@ -519,8 +539,10 @@ def start(target=None, duration=120, dry_run=False, mscolab=False, mswms=False, 
         p5.start()
         # Wait until the WMS server answers before the GUI opens: the WMS control
         # fetches the capabilities when the view appears, and a server that is not
-        # up yet leaves the layer chooser empty ("No server selected").
-        _wait_for_wms_server()
+        # up yet leaves the layer chooser empty ("No server selected"). The first
+        # run generates the demo data before the server starts, which takes a few
+        # minutes; later runs reuse it and the server is up within seconds.
+        _wait_for_wms_server(timeout=600)
 
     print("\nINFO : Starting Automation.....\n")
 
@@ -532,6 +554,11 @@ def start(target=None, duration=120, dry_run=False, mscolab=False, mswms=False, 
     # recording process needs to become joined
     if not dry_run:
         p3.join()
+    else:
+        # Without a recorder, the run ends when the tutorial has done its work:
+        # wait for the automation and then for the GUI it closes.
+        p2.join()
+        p1.join(30)
 
     print("\n\nINFO : Automation Completes Successfully!")
 
@@ -643,15 +670,28 @@ def find_and_click_picture(pic_name, exception_message=None, duration=2, xoffset
     pag.sleep(2)
     x, y = (0, 0)
     message = exception_message if exception_message is not None else f"{pic_name} not found"
+    # A tuple/list of names gives alternatives for one widget whose image name
+    # depends on the locale, e.g. "0,00 °N" -> tableviewwindow-000-degn.png but
+    # "0.00 °N" -> tableviewwindow-0-00-degn.png. Each candidate generated in this
+    # run is tried on screen in turn; only when all of them miss is it a failure.
+    candidates = [pic_name] if isinstance(pic_name, str) else list(pic_name)
+    existing = [name for name in candidates if os.path.exists(picture(name))]
+    candidates = existing or candidates[:1]
     # locate_center_on_screen (called via click_center_on_screen) applies the
     # tolerant default confidence and retries the match against the rendering race.
     try:
-        click_center_on_screen(picture(pic_name, bounding_box=bounding_box),
-                               duration, xoffset=xoffset, yoffset=yoffset, region=region, click=click,
-                               confidence=confidence)
+        for index, name in enumerate(candidates):
+            try:
+                click_center_on_screen(picture(name, bounding_box=bounding_box),
+                                       duration, xoffset=xoffset, yoffset=yoffset, region=region, click=click,
+                                       confidence=confidence)
+                break
+            except Exception:
+                if index + 1 == len(candidates):
+                    raise
         x, y = pag.position()
         pag.sleep(1)
-    except (ImageNotFoundException, OSError, Exception):
+    except Exception:
         filename = os.path.join(MSUI_CONFIG_PATH, "failure.png")
         print(f"\nException: {message} see {filename} for details")
         im = pag.screenshot(region=region)
@@ -659,6 +699,23 @@ def find_and_click_picture(pic_name, exception_message=None, duration=2, xoffset
         raise
 
     return (x, y)
+
+
+def click_picture_if_present(pic_name, retries=3, confidence=None):
+    """
+    Click *pic_name* when it shows up within a few attempts; return whether it did.
+
+    For optional dialogs, e.g. the question to add a server to the saved list,
+    which only appears when the settings do not have that entry yet.
+    """
+    pag.sleep(2)
+    try:
+        x, y = locate_center_on_screen(picture(pic_name), confidence=confidence, retries=retries)
+    except Exception:
+        return False
+    pag.click(x, y, duration=2)
+    pag.sleep(1)
+    return True
 
 
 def load_kml_file(pic_name, file_path, exception_message):
@@ -676,7 +733,7 @@ def load_kml_file(pic_name, file_path, exception_message):
     try:
         find_and_click_picture(pic_name, exception_message)
         type_path(file_path, key=ENTER, clear=True)
-    except (ImageNotFoundException, OSError, Exception):
+    except Exception:
         print(exception_message)
         raise
 
@@ -813,7 +870,7 @@ def change_color(pic_name, exception_message, actions, interval=2, sleep_time=2)
         click_center_on_screen(picture(pic_name), interval)
         pag.sleep(sleep_time)
         actions()
-    except (ImageNotFoundException, OSError, Exception):
+    except Exception:
         print(f"\nException: {exception_message}")
         raise
 
@@ -895,7 +952,7 @@ def panning(pic_name, exception_message, moveRel=(400, 400), dragRel=(-100, -50)
         pag.click(x, y, interval=2)
         pag.moveRel(moveRel[0], moveRel[1], duration=1)
         pag.dragRel(dragRel[0], dragRel[1], duration=2)
-    except (ImageNotFoundException, OSError, Exception):
+    except Exception:
         print(f"\nException: {exception_message}")
         raise
 
@@ -1107,8 +1164,19 @@ def maximize_window():
 
     Uses the window system menu rather than the Win+Up shortcut, which is handled
     by the shell and does not work on the freshly created desktop used by
-    run_isolated.
+    run_isolated. macOS has no window system menu (Option+Space does nothing), so
+    there the frontmost window is resized to the screen via System Events (needs
+    the Accessibility permission the tutorials already require on macOS).
     """
+    if sys.platform == 'darwin':
+        width, height = pag.size()
+        menubar = 25
+        subprocess.run(['osascript', '-e',
+                        'tell application "System Events" to tell (first process whose frontmost is true) '
+                        f'to tell front window to set {{position, size}} to '
+                        f'{{{{0, {menubar}}}, {{{width}, {height - menubar}}}}}'], check=False)
+        pag.sleep(2)
+        return
     pag.hotkey(ALT, 'space')
     pag.sleep(1)
     pag.press('x')
@@ -1119,8 +1187,13 @@ def minimize_window():
     """
     Minimize the active window via its system menu (Alt+Space, then 'n').
 
-    See maximize_window for why the system menu is used instead of Win+Down.
+    See maximize_window for why the system menu is used instead of Win+Down. On
+    macOS the standard Command+M minimizes the active window.
     """
+    if sys.platform == 'darwin':
+        pag.hotkey('command', 'm')
+        pag.sleep(2)
+        return
     pag.hotkey(ALT, 'space')
     pag.sleep(1)
     pag.press('n')
@@ -1160,7 +1233,9 @@ def waypoint_screen_positions(view_image, anchor_bbox, region=None):
     ax = (anchor_bbox[0] + anchor_bbox[2]) / 2
     ay = (anchor_bbox[1] + anchor_bbox[3]) / 2
     off_x, off_y = loc[0] - ax, loc[1] - ay
-    return [(int(x + off_x), int(y + off_y)) for (x, y) in dots]
+    # Image/screenshot pixels -> pyautogui's logical points (HiDPI/Retina scale).
+    scale = screen_scale()
+    return [(int((x + off_x) / scale), int((y + off_y) / scale)) for (x, y) in dots]
 
 
 def zoom_out_map(zoom_button_image, view_image, anchor_bbox, region=None,
@@ -1195,8 +1270,10 @@ def zoom_out_map(zoom_button_image, view_image, anchor_bbox, region=None,
     off_y = loc[1] - (anchor_bbox[1] + anchor_bbox[3]) / 2
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     half_w, half_h = (x1 - x0) / (2 * factor), (y1 - y0) / (2 * factor)
-    left, right = int(cx - half_w + off_x), int(cx + half_w + off_x)
-    top, bottom = int(cy - half_h + off_y), int(cy + half_h + off_y)
+    # Image/screenshot pixels -> pyautogui's logical points (HiDPI/Retina scale).
+    scale = screen_scale()
+    left, right = int((cx - half_w + off_x) / scale), int((cx + half_w + off_x) / scale)
+    top, bottom = int((cy - half_h + off_y) / scale), int((cy + half_h + off_y) / scale)
     # Activate the zoom tool, then rubber-band the centered box with the RIGHT
     # button (zoom out).
     find_and_click_picture(zoom_button_image, exception_message, region=region)

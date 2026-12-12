@@ -31,7 +31,8 @@ import pyautogui as pag
 
 from tutorials.utils import (start, msui_full_screen_and_open_first_view, create_tutorial_images,
                              select_listelement, find_and_click_picture, type_and_key, paste_text,
-                             locate_center_on_screen, picture)
+                             locate_center_on_screen, picture,
+                             click_picture_if_present)
 from tutorials.utils.platform_keys import platform_keys
 
 CTRL, ENTER, WIN, ALT = platform_keys()
@@ -126,8 +127,9 @@ def _create_user():
     pag.sleep(2)
     # Creating the user logs in automatically; adding this (new) server asks to add
     # it to the server list -- confirm with Yes.
-    find_and_click_picture('messagebox-yes.png', 'Update-server-list confirmation (Yes) not found',
-                           confidence=0.7)
+    # The question only appears when the server is not yet in the saved list (a
+    # reused config directory may have it already), so click Yes only if shown.
+    click_picture_if_present('messagebox-yes.png', confidence=0.7)
     pag.sleep(2)
 
 
@@ -299,7 +301,7 @@ def _logout():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument("--duration", type=int, default=200,
+    parser.add_argument("--duration", type=int, default=360,
                         help="estimated time for the tutorial in seconds")
     parser.add_argument("--no-dry-run", action="store_false", dest="dry_run",
                         help="default: no recording")

@@ -232,7 +232,7 @@ Isolated runs on Windows (run_isolated.py)
 On Linux a tutorial can be recorded without taking over your screen by running
 it under a virtual framebuffer, e.g. ::
 
-    xvfb-run --server-args="-screen 0 1920x1080x24" ./start_tutorial.sh python ./tutorial_waypoints.py
+    xvfb-run --server-args="-screen 0 1920x1080x24" ./start_tutorial.sh python ./tutorial_waypoints.py --no-dry-run
 
 Windows has no ``xvfb``, and ``QT_QPA_PLATFORM=offscreen`` renders the GUI to a
 buffer that pyautogui can neither see nor click. Instead, ``run_isolated.py``
