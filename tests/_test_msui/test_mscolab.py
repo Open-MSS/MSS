@@ -1145,13 +1145,15 @@ class Test_Mscolab:
         The dock loads an operation's waypoints from the server to draw it, and to draw the active one as an
         inactive operation after a switch. A connection error or an error page of the server or a proxy raised in
         the dock's slot: the dock was left half switched, the operations after it weren't listed. The dock unchecks
-        an operation it couldn't load and says so.
+        an operation it couldn't load and says so; it keeps drawing those it has loaded.
         """
         self._add_operation_for_user("second")
+        self._add_operation_for_user("fourth")
         topview = self._login_with_multiple_flightpath_topview(qtbot)
         dock = topview.docks[5].widget()
         self._add_operation_for_user("third")
-        second, third = (self.window.mscolab.get_op_id(name) for name in ("second", "third"))
+        second, third, fourth = (self.window.mscolab.get_op_id(name) for name in ("second", "third", "fourth"))
+        self._check(dock.operations, fourth)
         if failure == "connection error":
             down = mock.patch.object(mf, "mscolab_get", side_effect=requests.exceptions.ConnectionError("down"))
         else:
@@ -1168,12 +1170,15 @@ class Test_Mscolab:
             self._activate_operation_at_index(self._main_list_index(second))
             assert dock.operations.active == second
             self._activate_flight_track_at_index(0)
+            self._process_queued(qtbot)
             assert dock.operations.active is None
             assert dock.flight_tracks.active is self.window.active_flight_track
             assert not self._dock_operations(topview)[second].checked
-            assert dock.operations.patches == {}
+            assert dock.labelStatus.text() == "Status: Could not load the waypoints of second."
+            assert self._dock_operations(topview)[fourth].checked
+            assert set(dock.operations.patches) == {fourth}
         self._check(dock.operations, third)
-        assert set(dock.operations.patches) == {third}
+        assert set(dock.operations.patches) == {third, fourth}
 
     @pytest.mark.parametrize("reply", [None, "<FlightTrack/>"], ids=["not returned", "invalid FTML"])
     def test_multiple_flightpath_dock_with_an_operation_it_could_not_load(self, qtbot, reply):

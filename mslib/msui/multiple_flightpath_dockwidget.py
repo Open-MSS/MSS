@@ -249,18 +249,11 @@ class TrackList(QtCore.QIdentityProxyModel):
         """
         Makes key the active track, None for none of this list
         """
-        previous, self.active = self.active, key
+        self.active = key
         if key is not None:
             self.checked.add(key)
-        if previous != key:
-            self.deactivated(previous)
         self.refresh_rows()
         self.draw()
-
-    def deactivated(self, key):
-        """
-        The track key was active and isn't any longer
-        """
 
     def set_active_colour(self, colour):
         self.active_colour = colour
@@ -284,7 +277,9 @@ class TrackList(QtCore.QIdentityProxyModel):
 
     def draw(self):
         """
-        Draws the tracks listed and checked but the active one, and only these
+        Draws the tracks listed and checked but the active one, and only these. A track is drawn with the waypoints
+        it has when it is drawn, as long as it is drawn; the active one is drawn by the top view, so the one that was
+        active is drawn with its latest changes.
         """
         wanted = {key: index for index, key in self.rows() if key in self.checked and key != self.active}
         for key in [key for key in self.patches if key not in wanted]:
@@ -356,7 +351,8 @@ class FlightTrackList(TrackList):
 class OperationList(TrackList):
     """
     The operations of the main window: those of the user, active, of the category selected there. The dock keeps the
-    state of an operation the category filter hides, the user may select the category again.
+    state of an operation the category filter hides, the user may select the category again. It loads the waypoints
+    of an operation from the server to draw it: when the user checks it, the filter shows it again, or it was active.
     """
     key_attribute = "op_id"
 
@@ -364,9 +360,6 @@ class OperationList(TrackList):
         super().__init__(source_list, view, new_colour, parent)
         self.mscolab_server_url = None
         self.token = None
-        # (lat, lon) of the waypoints on the server, by op_id
-        self.loaded = {}
-        self.sourceModel().modelReset.connect(self.reloaded)
 
     def name(self, index):
         return self.item(index).operation_path
@@ -382,30 +375,11 @@ class OperationList(TrackList):
         self.active = None
         self.checked.clear()
         self.styles.clear()
-        self.loaded.clear()
         self.draw()
 
-    @QtCore.pyqtSlot()
-    def reloaded(self):
-        """
-        The main window reloaded the operations: the dock loads the waypoints of those it draws again
-        """
-        self.loaded.clear()
-        for patch in self.patches.values():
-            patch.remove()
-        self.patches.clear()
-
-    def deactivated(self, key):
-        # edited while it was active
-        self.loaded.pop(key, None)
-
     def waypoints(self, key):
-        if key not in self.loaded:
-            wp_model = self.load_wps_from_server(key)
-            if wp_model is None:
-                return None
-            self.loaded[key] = lat_lon(wp_model)
-        return self.loaded[key]
+        wp_model = self.load_wps_from_server(key)
+        return None if wp_model is None else lat_lon(wp_model)
 
     def request_wps_from_server(self, op_id):
         if self.mscolab_server_url is None:
@@ -476,6 +450,7 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         self.cbLineStyle.setCurrentText("Solid")
         # names of operations come from the server
         self.labelStatus.setTextFormat(QtCore.Qt.PlainText)
+        self.hint = None
         self.colorPixmap.setPixmap(colour_pixmap(self.color))
 
         self.flight_tracks = FlightTrackList(listFlightTracks, view, self.get_random_color, self)
@@ -577,7 +552,7 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         for control in (self.pushButton_color, self.dsbx_linewidth, self.hsTransparencyControl, self.cbLineStyle):
             control.setEnabled(editable)
         if key is None:
-            self.labelStatus.setText("Status: Select a flighttrack/operation")
+            self.show_hint("Status: Select a flighttrack/operation")
             return
         style = tracks.style(key)
         with QtCore.QSignalBlocker(self.dsbx_linewidth), QtCore.QSignalBlocker(self.hsTransparencyControl), \
@@ -586,12 +561,18 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
             self.hsTransparencyControl.setValue(int(style.transparency * 100))
             self.cbLineStyle.setCurrentText(self.line_styles_reverse.get(style.line_style, "Solid"))
         if editable:
-            self.labelStatus.setText("Status: ✔ flight track selected")
+            self.show_hint("Status: ✔ flight track selected")
         elif key == tracks.active:
-            self.labelStatus.setText(
-                "Status: You can change line attributes of the active flighttrack through options only.")
+            self.show_hint("Status: You can change line attributes of the active flighttrack through options only.")
         else:
-            self.labelStatus.setText("Status: Check Mark the flighttrack to change its line attributes.")
+            self.show_hint("Status: Check Mark the flighttrack to change its line attributes.")
+
+    def show_hint(self, hint):
+        # A redraw that changes nothing for the style options leaves a message, e.g. of an operation the dock
+        # couldn't load, in the status line.
+        if hint != self.hint:
+            self.hint = hint
+            self.labelStatus.setText(hint)
 
     def restyle(self, **changes):
         tracks, key = self.current_track()
