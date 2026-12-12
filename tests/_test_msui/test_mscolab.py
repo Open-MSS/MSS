@@ -1139,7 +1139,7 @@ class Test_Mscolab:
         dialog.close()
         assert colours() == expected
 
-    @pytest.mark.parametrize("failure", ["connection error", "error page"])
+    @pytest.mark.parametrize("failure", ["connection error", "error page", "page of a proxy"])
     def test_multiple_flightpath_dock_without_the_server(self, qtbot, failure):
         """
         The dock loads an operation's waypoints from the server to draw it, and to draw the active one as an
@@ -1157,7 +1157,16 @@ class Test_Mscolab:
         if failure == "connection error":
             down = mock.patch.object(mf, "mscolab_get", side_effect=requests.exceptions.ConnectionError("down"))
         else:
-            reply = mock.Mock(ok=False, status_code=502, text="<html>Bad Gateway</html>")
+            reply = requests.Response()
+            if failure == "error page":
+                # a body the dock could read: only the status says the reply is an error
+                reply.status_code = 502
+                reply._content = json.dumps(
+                    {"content": self.window.mscolab.request_wps_from_server(fourth)}).encode()
+            else:
+                # a page of a proxy that says nothing went wrong
+                reply.status_code = 200
+                reply._content = b"<html>Bad Gateway</html>"
             down = mock.patch.object(mf, "mscolab_get", return_value=reply)
         with down:
             self.window.mscolab.reload_operations()
@@ -1231,6 +1240,30 @@ class Test_Mscolab:
         assert third in dock.operations.patches
         for row in self._dock_operations(topview).values():
             assert row.checkable and not row.bold
+
+    @pytest.mark.parametrize("then", ["loaded", "logout"])
+    def test_multiple_flightpath_dock_message_that_it_could_not_load(self, qtbot, then):
+        """
+        The dock's message that it couldn't load an operation stayed as long as the hint of the status line stayed
+        the same: also after the operation loaded and after a logout (#3351 review)
+        """
+        topview = self._login_with_multiple_flightpath_topview(qtbot)
+        dock = topview.docks[5].widget()
+        self._add_operation_for_user("third")
+        self.window.mscolab.reload_operations()
+        self._process_queued(qtbot)
+        third = self.window.mscolab.get_op_id("third")
+        message = "Status: Could not load the waypoints of third."
+        with mock.patch.object(mf.OperationList, "request_wps_from_server", return_value=None):
+            self._check(dock.operations, third)
+        assert dock.labelStatus.text() == message
+        if then == "loaded":
+            self._check(dock.operations, third)
+            assert third in dock.operations.patches
+        else:
+            self.window.mscolab.logout()
+            self._process_queued(qtbot)
+        assert dock.labelStatus.text() != message
 
     def _activate(self, list_widget, index, activation):
         if activation == "enter":

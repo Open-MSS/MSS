@@ -140,8 +140,8 @@ class TrackList(QtCore.QIdentityProxyModel):
 
     # the dock drew the checked tracks, or restyled one
     drawn = QtCore.pyqtSignal()
-    # the dock couldn't get the waypoints of the track named so, it unchecked it
-    not_loaded = QtCore.pyqtSignal(str)
+    # (list, key, name): the dock couldn't get the waypoints of the track, it unchecked it
+    not_loaded = QtCore.pyqtSignal(object, object, str)
 
     def __init__(self, source_list, view, new_colour, parent=None):
         super().__init__(parent)
@@ -291,7 +291,7 @@ class TrackList(QtCore.QIdentityProxyModel):
             waypoints = self.waypoints(key)
             if waypoints is None:
                 self.checked.discard(key)
-                not_loaded.append(self.name(index))
+                not_loaded.append((key, self.name(index)))
                 continue
             style = self.style(key)
             self.patches[key] = MultipleFlightpath(self.view.map, waypoints, color=style.colour,
@@ -300,8 +300,8 @@ class TrackList(QtCore.QIdentityProxyModel):
         if not_loaded:
             self.refresh_rows()
         self.drawn.emit()
-        for name in not_loaded:
-            self.not_loaded.emit(name)
+        for key, name in not_loaded:
+            self.not_loaded.emit(self, key, name)
 
     def reproject(self):
         """
@@ -458,7 +458,8 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         self.cbLineStyle.setCurrentText("Solid")
         # names of operations come from the server
         self.labelStatus.setTextFormat(QtCore.Qt.PlainText)
-        self.hint = None
+        # (list, key) of the track the status line says the dock couldn't load
+        self.not_loaded_track = None
         self.colorPixmap.setPixmap(colour_pixmap(self.color))
 
         self.flight_tracks = FlightTrackList(listFlightTracks, view, self.get_random_color, self)
@@ -539,8 +540,22 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
     def update_legend(self):
         self.view.update_flightpath_legend(self.flight_tracks.legend() + self.operations.legend())
 
-    def not_loaded(self, name):
+    def not_loaded(self, tracks, key, name):
+        self.not_loaded_track = (tracks, key)
         self.labelStatus.setText(f"Status: Could not load the waypoints of {name}.")
+
+    def shows_not_loaded(self):
+        """
+        Whether the status line keeps saying that the dock couldn't load a track: while that track is listed and not
+        drawn, across the redraws of a switch or of a change of the main list; not once it is drawn, after a logout or
+        when the user selects a track
+        """
+        if self.not_loaded_track is not None:
+            tracks, key = self.not_loaded_track
+            if key in tracks.keys() and key not in tracks.patches:
+                return True
+            self.not_loaded_track = None
+        return False
 
     def current_changed(self, current):
         # the style options are for one track, of either list
@@ -548,6 +563,7 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
             for tracks, list_view in self.lists():
                 if tracks is not current.model():
                     list_view.setCurrentIndex(QtCore.QModelIndex())
+        self.not_loaded_track = None
         self.show_style()
 
     def current_track(self):
@@ -582,21 +598,17 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         editable = tracks is not None and tracks.editable(key)
         for control in (self.pushButton_color, self.dsbx_linewidth, self.hsTransparencyControl, self.cbLineStyle):
             control.setEnabled(editable)
+        if self.shows_not_loaded():
+            return
         if key is None:
-            self.show_hint("Status: Select a flighttrack/operation")
+            hint = "Select a flighttrack/operation"
         elif editable:
-            self.show_hint("Status: ✔ flight track selected")
+            hint = "✔ flight track selected"
         elif key == tracks.active:
-            self.show_hint("Status: You can change line attributes of the active flighttrack through options only.")
+            hint = "You can change line attributes of the active flighttrack through options only."
         else:
-            self.show_hint("Status: Check Mark the flighttrack to change its line attributes.")
-
-    def show_hint(self, hint):
-        # A redraw that changes nothing for the style options leaves a message, e.g. of an operation the dock
-        # couldn't load, in the status line.
-        if hint != self.hint:
-            self.hint = hint
-            self.labelStatus.setText(hint)
+            hint = "Check Mark the flighttrack to change its line attributes."
+        self.labelStatus.setText(f"Status: {hint}")
 
     def restyle(self, **changes):
         tracks, key = self.current_track()
