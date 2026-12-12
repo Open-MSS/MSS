@@ -981,12 +981,12 @@ class MplTopViewCanvas(MplCanvas):
         self.draw()
         self.repaint()
 
-    def update_flightpath_legend(self, flightpath_dict):
+    def update_flightpath_legend(self, entries):
         """
         Update the flight path legend.
-        flightpath_dict: Dictionary where keys are flighttrack names, and values are tuples with (color, linestyle).
+        entries: (name, color, linestyle) of each flight path, two may have the same name
         """
-        self.plotter.draw_flightpath_legend(flightpath_dict)
+        self.plotter.draw_flightpath_legend(entries)
 
     def plot_satellite_overpass(self, segments):
         """Plots a satellite track on top of the map.
