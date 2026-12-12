@@ -408,8 +408,9 @@ class Test_MSUITopViewWindow:
 
 def test_docks_keep_no_unstarted_workers(qtbot):
     """
-    The multiple flightpath dock and the WMS dock each create a worker that may never be started. Such workers
-    stayed in Worker.workers for good, with their docks, after the top view was closed (#3337).
+    The WMS dock creates a worker that may never be started (the multiple flightpath dock did too, it has no
+    worker any more). Such workers stayed in Worker.workers for good, with their docks, after the top view was
+    closed (#3337).
     """
     window = MSUIMainWindow()
     window.create_new_flight_track()
