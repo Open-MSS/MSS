@@ -24,11 +24,12 @@
     limitations under the License.
 """
 import argparse
+import sys
 import pyautogui as pag
 import datetime
 
 from tutorials.utils import (start, finish, msui_full_screen_and_open_first_view, select_listelement,
-                             find_and_click_picture, zoom_in, panning, switch_window)
+                             find_and_click_picture, zoom_in, panning, switch_window, type_localized)
 from tutorials.utils.platform_keys import platform_keys
 
 CTRL, ENTER, WIN, ALT = platform_keys()
@@ -43,6 +44,15 @@ def automate_waypoints():
     pag.sleep(5)
 
     msui_full_screen_and_open_first_view()
+
+    # Draw on the "07 Europe (cyl)" map section (the default is "00 global (cyl)") so
+    # the flight track sits over Europe and stays visible when zooming in. The
+    # dropdown is populated sorted by the numeric prefix, so Europe is 7 entries
+    # down. Switch the map BEFORE drawing any waypoints.
+    find_and_click_picture('topviewwindow-00-global-cyl.png',
+                           'Map change dropdown could not be located.')
+    select_listelement(7)
+    pag.sleep(3)
 
     # enable adding waypoints
     find_and_click_picture('topviewwindow-ins-wp.png',
@@ -89,13 +99,7 @@ def automate_waypoints():
     pag.press(ENTER)
     pag.sleep(2)
 
-    # Changing map to Global
-    find_and_click_picture('topviewwindow-00-global-cyl.png',
-                           "Map change dropdown could not be located.")
-    select_listelement(7)
-    pag.sleep(5)
-
-    # Zooming into the map
+    # Zooming into the map (the map is already "07 Europe (cyl)", set at the start)
     zoom_in('topviewwindow-zoom.png', 'Zoom button could not be located.',
             move=(150, 200), dragRel=(400, 250))
 
@@ -123,10 +127,16 @@ def automate_waypoints():
     # Saving the figure
     find_and_click_picture('topviewwindow-save.png', 'save button could not be located.')
     current_time = datetime.datetime.now().strftime('%d-%m-%Y %H-%M-%S')
-    # if the save file system window is not in the forefront, bring it forward
-    switch_window(presses=1, sleep=0)
-    pag.write(f'Fig_{current_time}.png', interval=0.25)
-    pag.press(ENTER)
+    # On Linux/macOS the save dialog can open behind the view, so bring it
+    # forward; on Windows the native Save dialog is modal and already focused,
+    # and an alt+tab here would switch away from it (the filename would then be
+    # typed into the wrong window, leaving the dialog open).
+    if sys.platform != 'win32':
+        switch_window(presses=1, sleep=0)
+    pag.sleep(2)
+    # Enter the filename via the clipboard so it is typed correctly regardless of
+    # the keyboard layout (raw pag.write mistypes '_' and '-' on e.g. German).
+    type_localized(f'Fig_{current_time}.png', clear=True)
     pag.sleep(2)
     print("\nAutomation is over for this tutorial. Watch next tutorial for other functions.")
     finish(close_widgets=2)

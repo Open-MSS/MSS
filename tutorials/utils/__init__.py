@@ -29,6 +29,7 @@ import os
 import subprocess
 import platform
 import sys
+import time
 import multiprocessing
 import pyautogui as pag
 from pyscreeze import ImageNotFoundException
@@ -63,23 +64,53 @@ def screen_scale():
         return 1.0
 
 
-def locate_center_on_screen(pic, region=None, confidence=None):
+def locate_center_on_screen(pic, region=None, confidence=None, retries=6, retry_wait=2):
     """
     Locate the center of an image on screen and return its coordinates in
-    pyautogui's logical point space, corrected for the display scale
+    pyautogui's logical point space, corrected for the display scale.
 
     :param pic: The image file to locate on the screen.
     :param region: Optional region (in screenshot/physical pixels) to search in.
-    :param confidence: Optional 0-1 match threshold (needs OpenCV). Captured
-      images rarely match the live screen exactly on Retina/HiDPI (antialiasing,
-      and toggle-button highlight states differ), so a value like 0.9 is needed
-      there; None means an exact match.
-    :return: The (x, y) center in logical points, or None if not found.
+    :param confidence: 0-1 match threshold (needs OpenCV). Captured images rarely
+      match the live screen exactly (antialiasing/ClearType, Retina/HiDPI, toggle
+      highlight states), so a tolerant threshold is needed; defaults to 0.9.
+    :param retries: how many times to re-attempt the match. A view or widget that
+      has just opened (or a map still redrawing) may not be on screen yet on the
+      first attempt; retrying with a short wait makes location robust against that
+      rendering race instead of failing immediately.
+    :param retry_wait: seconds to wait between attempts.
+    :return: The (x, y) center in logical points.
+    :raises ImageNotFoundException: if the image is not found after all retries.
     """
-    location = pag.locateCenterOnScreen(pic, region=region, confidence=confidence)
-    if location is None:
-        return None
+    if confidence is None:
+        confidence = 0.9
     scale = screen_scale()
+    # A region comes from a view's saved os_screen_region; when that has not been
+    # stored yet it is (0, 0, 0, 0). A zero-size region matches nothing, so treat
+    # it as "search the whole screen".
+    if region and (region[2] <= 0 or region[3] <= 0):
+        region = None
+    for attempt in range(retries):
+        try:
+            location = pag.locateCenterOnScreen(pic, region=region, confidence=confidence)
+            if location is not None:
+                return (location[0] / scale, location[1] / scale)
+        except (ImageNotFoundException, OSError):
+            pass
+        if attempt + 1 < retries:
+            pag.sleep(retry_wait)
+    # Region search exhausted: fall back to a full-screen search in case the saved
+    # region was stale or offset (the element is on screen, just outside it).
+    if region is not None:
+        try:
+            location = pag.locateCenterOnScreen(pic, region=None, confidence=confidence)
+            if location is not None:
+                return (location[0] / scale, location[1] / scale)
+        except (ImageNotFoundException, OSError):
+            pass
+    # Final attempt: let pyautogui raise ImageNotFoundException so callers that
+    # catch it (find_and_click_picture, zoom_in, ...) behave as before.
+    location = pag.locateCenterOnScreen(pic, region=None, confidence=confidence)
     return (location[0] / scale, location[1] / scale)
 
 
@@ -101,7 +132,8 @@ def initial_ops():
         pag.alert(text="Sorry, no support on this platform!", title="platform Exception", button='OK')
 
 
-def call_recorder(x_start=0, y_start=0, x_width=int(pag.size()[0]), y_width=int(pag.size()[1]), duration=120):
+def call_recorder(x_start=0, y_start=0, x_width=int(pag.size()[0]), y_width=int(pag.size()[1]), duration=120,
+                  freeze_timeout=60, name=None):
     """
     Starts a call recording of the specified area on the screen.
 
@@ -110,10 +142,12 @@ def call_recorder(x_start=0, y_start=0, x_width=int(pag.size()[0]), y_width=int(
     :param x_width: (optional) The width of the recording area. Defaults to the width of the screen.
     :param y_width: (optional) The height of the recording area. Defaults to the height of the screen.
     :param duration: (optional) The duration of the recording in seconds. Defaults to 120 seconds.
+    :param freeze_timeout: (optional) Stop the recording if the screen does not change for this many
+        seconds (the tutorial is stuck). 0 disables the watchdog. Defaults to 60 seconds.
+    :param name: (optional) Tutorial name; a recording that finishes cleanly is renamed to <name>_<datetime>.
     """
-    sr.ScreenRecorder()
-    rec = sr.ScreenRecorder(x_start, y_start, x_width, y_width)
-    rec.capture(duration=duration)
+    rec = sr.ScreenRecorder(x_start, y_start, x_width, y_width, name=name)
+    rec.capture(duration=duration, freeze_timeout=freeze_timeout)
     rec.stop_capture()
 
 
@@ -121,6 +155,12 @@ def call_msui():
     """
     Calls the main MSS GUI window since operations are to be performed on it only.
     """
+    # msui.main() runs argparse.parse_args() on sys.argv. This GUI runs in a
+    # multiprocessing (spawn) child, where sys.argv still carries the tutorial's
+    # own CLI flags (e.g. --no-dry-run, --duration); msui's parser rejects those
+    # and calls sys.exit(2), killing the GUI before any window appears. Reset
+    # argv to just the program name so msui parses no unexpected flags.
+    sys.argv = sys.argv[:1]
     msui.main(tutorial_mode=True)
     # To use keyboard shortcuts, the relevant window must be active.
     QTimer.singleShot(0, lambda: (msui.mainwindow.raise_(),
@@ -128,12 +168,104 @@ def call_msui():
 
 
 def call_mscolab():
+    # The MSColab server refuses to start without a SECRET_KEY of its own (no
+    # default -- it signs the login tokens). Provide one via MSCOLAB_SECRET_KEY
+    # (which wins over the settings) before the app is imported; a fixed demo key
+    # is fine for the throwaway tutorial server. It must be >= 32 characters with
+    # enough distinct characters and must not be a published sample value.
+    os.environ.setdefault("MSCOLAB_SECRET_KEY",
+                          "mss-tutorial-mscolab-demo-secret-key-0123456789-abcdef")
+    # The DB seed resets the colabdata directory, which holds git repositories
+    # whose packed objects are read-only; on Windows shutil.rmtree then fails with
+    # PermissionError and the server never starts. Remove the previous run's data
+    # first, clearing the read-only bit so the git objects can be deleted.
+    import stat
+    import shutil as _shutil
+    colabdata = os.path.join(os.path.expanduser("~"), "mss", "colabdata")
+
+    def _rm_readonly(func, path, _exc):
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        except OSError:
+            pass
+    if os.path.isdir(colabdata):
+        _shutil.rmtree(colabdata, onerror=_rm_readonly)
+    # Recreate the (empty) data directory so the seed can create the sqlite
+    # database and the per-operation git repositories inside it.
+    os.makedirs(colabdata, exist_ok=True)
     # change of config won't work when it becomes earlier imported
     from mslib.mscolab import mscolab
-    with mscolab.APP.app_context():
+    from mslib.mscolab.app import create_app
+    with create_app().app_context():
         # initialize our seeded example dbase
         mscolab.handle_db_seed()
     mscolab.handle_start()
+
+
+def _wait_for_wms_server(url="http://127.0.0.1:8081/?service=WMS&request=GetCapabilities&version=1.1.1",
+                         timeout=60):
+    """Poll the local WMS server until it answers (or *timeout* seconds pass)."""
+    import urllib.request
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=4) as resp:
+                if resp.status == 200:
+                    print("mswms demo server is up")
+                    return True
+        except Exception:
+            pag.sleep(1)
+    print("WARNING: mswms demo server did not come up within "
+          f"{timeout}s; the WMS layer list may be empty.")
+    return False
+
+
+def _wait_for_mscolab_server(url="http://127.0.0.1:8083/status", timeout=120):
+    """Poll the local MSColab server until it answers (or *timeout* seconds pass).
+
+    The server resets the colabdata directory, runs DB migrations and seeds demo
+    data before it binds, which is slow on Windows; wait for it so the GUI's
+    connect step does not race a server that is not up yet.
+    """
+    import urllib.request
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=4) as resp:
+                if resp.status == 200:
+                    print("MSColab server is up")
+                    return True
+        except Exception:
+            pag.sleep(1)
+    print(f"WARNING: MSColab server did not come up within {timeout}s; connect may fail.")
+    return False
+
+
+def call_mswms():
+    """
+    Seeds the mswms demo data and starts a local WMS server on localhost:8081.
+
+    The default WMS server of the tutorials is http://localhost:8081/ (see
+    MSUIDefaultConfig.default_WMS), and the WMS tutorials reference layers by the
+    fixed forecast valid/initialisation times of this bundled demo dataset (see
+    mslib/mswms/seed.py). The live public server serves current data, so the
+    tutorials must use this local demo server to match.
+    """
+    from pathlib import Path
+    from mslib.mswms.seed import DataFiles
+    mss_dir = Path("~/mss").expanduser()
+    test_data = mss_dir / "testdata"
+    test_data.mkdir(parents=True, exist_ok=True)
+    examples = DataFiles(mswms_data_dir=test_data, mswms_server_config_dir=mss_dir)
+    examples.create_server_config(detailed_information=True)
+    # Generating the demo netCDF is slow, so only do it once.
+    if not any(test_data.glob("*.nc")):
+        examples.create_data()
+    # The generated mswms_settings.py lives in ~/mss and must be importable.
+    sys.path.insert(0, str(mss_dir))
+    from mslib.mswms.wms import APP
+    APP.run("127.0.0.1", 8081)
 
 
 def finish(close_widgets=3):
@@ -149,28 +281,28 @@ def finish(close_widgets=3):
             for _ in range(close_widgets):
                 pag.hotkey('altleft', 'f4')
                 # pyautogui.ImageNotFoundException shows up when not enough views to close available
-                find_and_click_picture('messagebox-yes.png', "Yes Button not found")
+                find_and_click_picture('messagebox-yes.png', "Yes Button not found", confidence=0.7)
             pag.keyDown('altleft')
             pag.press('tab')
             pag.press('left')
             pag.keyUp('altleft')
             pag.press('q')
-            find_and_click_picture('messagebox-yes.png', "Yes Button not found")
+            find_and_click_picture('messagebox-yes.png', "Yes Button not found", confidence=0.7)
         if sys.platform == 'win32':
             for _ in range(close_widgets):
                 pag.hotkey('alt', 'f4')
                 # pyautogui.ImageNotFoundException shows up when not enough views to close available
-                find_and_click_picture('messagebox-yes.png', "Yes Button not found")
+                find_and_click_picture('messagebox-yes.png', "Yes Button not found", confidence=0.7)
             pag.hotkey('alt', 'tab')
             pag.press('q')
-            find_and_click_picture('messagebox-yes.png', "Yes Button not found")
+            find_and_click_picture('messagebox-yes.png', "Yes Button not found", confidence=0.7)
         elif sys.platform == 'darwin':
             for _ in range(close_widgets):
                 pag.hotkey('command', 'w')
                 # pyautogui.ImageNotFoundException shows up when not enough views to close available
-                find_and_click_picture('messagebox-yes.png', "Yes Button not found")
+                find_and_click_picture('messagebox-yes.png', "Yes Button not found", confidence=0.7)
             pag.hotkey('command', 'q')
-            find_and_click_picture('messagebox-yes.png', "Yes Button not found")
+            find_and_click_picture('messagebox-yes.png', "Yes Button not found", confidence=0.7)
     except Exception:
         print("Cannot automate : Enable Shortcuts for your system or try again")
         raise
@@ -203,6 +335,97 @@ def switch_window(presses=1, sleep=1):
         pag.sleep(sleep)
 
 
+def focus_window(title, exact=True, sleep=1):
+    """
+    Bring a top-level MSUI window to the foreground, selected by its title.
+
+    The main window and the view windows (top/side/table/linear) are separate
+    top-level windows that overlap, so a fixed click or Alt+Tab cycling lands on
+    whichever window happens to be on top -- shortcuts then go to the wrong window
+    (e.g. Ctrl+L does nothing in a table view, so the linear view never opens) and
+    region-restricted image searches look at a covered window. On Windows, find the
+    window by title and raise it via win32. An Alt tap first satisfies Windows'
+    foreground-change restriction so SetForegroundWindow from this input-driving
+    process is honored. Falls back to Alt+Tab cycling off-win32 or if not found.
+
+    :param title: the window title to match. The main window's title is exactly
+      "Mission Support System"; the view windows carry a "<N> <View> - Mission
+      Support System - <track>" title, so match those with ``exact=False`` and a
+      substring like "Linear View".
+    :param exact: match the title exactly (True) or as a substring (False).
+    :param sleep: seconds to wait after raising the window (default 1).
+    :return: True if a matching window was found and raised, else False.
+    """
+    if sys.platform == 'win32':
+        try:
+            import win32gui
+            import win32con
+
+            hwnds = []
+
+            def _collect(hwnd, _):
+                if win32gui.IsWindowVisible(hwnd):
+                    text = win32gui.GetWindowText(hwnd)
+                    if (text == title) if exact else (title in text):
+                        hwnds.append(hwnd)
+                return True
+
+            win32gui.EnumWindows(_collect, None)
+            if hwnds:
+                hwnd = hwnds[0]
+                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+                pag.press('alt')
+                win32gui.SetForegroundWindow(hwnd)
+                if sleep:
+                    pag.sleep(sleep)
+                return True
+        except Exception:
+            pass
+    switch_window(presses=1, sleep=sleep)
+    return False
+
+
+def focus_msui_main_window(sleep=1):
+    """
+    Bring the MSUI main window (title "Mission Support System") to the foreground so
+    main-window shortcuts (Ctrl+L, Ctrl+T, Alt+F4 to quit, ...) and menu-bar clicks
+    reach it rather than a view window covering it. See :func:`focus_window`.
+    """
+    return focus_window('Mission Support System', exact=True, sleep=sleep)
+
+
+def window_exists(title, exact=False):
+    """
+    Return True if a visible top-level window whose title matches *title* exists.
+
+    Unlike :func:`focus_window` this only checks for the window (via win32 on
+    Windows); it neither raises the window nor falls back to Alt+Tab, so it is safe
+    for polling, e.g. waiting for a modal file dialog to close. Off win32 it returns
+    False (the callers using it are Windows-only paths).
+
+    :param title: the window title to match.
+    :param exact: match the title exactly (True) or as a substring (False).
+    """
+    if sys.platform != 'win32':
+        return False
+    try:
+        import win32gui
+
+        found = []
+
+        def _collect(hwnd, _):
+            if win32gui.IsWindowVisible(hwnd):
+                text = win32gui.GetWindowText(hwnd)
+                if (text == title) if exact else (title in text):
+                    found.append(hwnd)
+            return True
+
+        win32gui.EnumWindows(_collect, None)
+        return bool(found)
+    except Exception:
+        return False
+
+
 def close_window(confirm=True, sleep=1):
     """
     Close the active window using the platform's shortcut.
@@ -224,13 +447,18 @@ def close_window(confirm=True, sleep=1):
         pag.press(ENTER)
 
 
-def start(target=None, duration=120, dry_run=False, mscolab=False):
+def start(target=None, duration=120, dry_run=False, mscolab=False, mswms=False, freeze_timeout=60):
     """
     Starts the automation process.
 
     :param target: A function representing the target task to be automated. Default is None.
     :param duration: An integer representing the duration of the recording in seconds. Default is 120.
     :param dry_run: A boolean indicating whether to run in dry-run mode or not. Default is False.
+    :param mscolab: Start and seed a local MSColab server for the run. Default is False.
+    :param mswms: Start and seed a local mswms demo server (localhost:8081) for the run, so the
+        WMS tutorials have a reachable server with the expected demo layers. Default is False.
+    :param freeze_timeout: Stop the recording if the screen does not change for this many seconds
+        (the tutorial is stuck). 0 disables the watchdog. Default is 60.
     :return: None
 
     Note: Uncomment the line pag.press('q') if recording windows do not close in some cases.
@@ -263,15 +491,36 @@ def start(target=None, duration=120, dry_run=False, mscolab=False):
 
     if target is None:
         return
+    # Derive the tutorial name from the file that defines the target (e.g.
+    # tutorials/tutorial_wms.py -> "wms"). target.__module__ is "__main__" when the
+    # tutorial is run as a script, so use the source filename instead. On a clean
+    # finish the recorder renames REC_<datetime> -> <name>_<datetime>.
+    src = getattr(getattr(target, "__code__", None), "co_filename", "") or ""
+    module_base = os.path.splitext(os.path.basename(src))[0]
+    tutorial_name = module_base[len("tutorial_"):] if module_base.startswith("tutorial_") else module_base
+    tutorial_name = tutorial_name or None
     p1 = multiprocessing.Process(target=call_msui)
     p2 = multiprocessing.Process(target=target)
     if not dry_run:
-        p3 = multiprocessing.Process(target=call_recorder, kwargs={"duration": duration})
+        p3 = multiprocessing.Process(target=call_recorder,
+                                     kwargs={"duration": duration, "freeze_timeout": freeze_timeout,
+                                             "name": tutorial_name})
         p3.start()
     if mscolab is True:
         print("Start and Seed MSColab server")
         p4 = multiprocessing.Process(target=call_mscolab, daemon=True)
         p4.start()
+        # Wait until the server is up before the GUI connects (its colabdata reset,
+        # DB migration and seeding take ~20 s on Windows).
+        _wait_for_mscolab_server()
+    if mswms is True:
+        print("Start and seed mswms demo server")
+        p5 = multiprocessing.Process(target=call_mswms, daemon=True)
+        p5.start()
+        # Wait until the WMS server answers before the GUI opens: the WMS control
+        # fetches the capabilities when the view appears, and a server that is not
+        # up yet leaves the layer chooser empty ("No server selected").
+        _wait_for_wms_server()
 
     print("\nINFO : Starting Automation.....\n")
 
@@ -285,6 +534,16 @@ def start(target=None, duration=120, dry_run=False, mscolab=False):
         p3.join()
 
     print("\n\nINFO : Automation Completes Successfully!")
+
+    # The recorder has finalized (it stops on GUI close or on the freeze watchdog).
+    # Make sure the GUI and automation processes are gone so the run exits promptly
+    # instead of hanging while joining a still-open GUI -- e.g. when the automation
+    # crashed/stuck and the watchdog ended the recording. On a normal finish these
+    # have already exited, so terminate() is a no-op there.
+    for proc in (p2, p1):
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(5)
 
     # pag.press('q') # In some cases, recording windows does not closes. So it needs to ne there.
     sys.exit()
@@ -384,13 +643,13 @@ def find_and_click_picture(pic_name, exception_message=None, duration=2, xoffset
     pag.sleep(2)
     x, y = (0, 0)
     message = exception_message if exception_message is not None else f"{pic_name} not found"
+    # locate_center_on_screen (called via click_center_on_screen) applies the
+    # tolerant default confidence and retries the match against the rendering race.
     try:
         click_center_on_screen(picture(pic_name, bounding_box=bounding_box),
                                duration, xoffset=xoffset, yoffset=yoffset, region=region, click=click,
                                confidence=confidence)
         x, y = pag.position()
-        # ToDo verify
-        # pag.moveTo(x, y, duration=duration)
         pag.sleep(1)
     except (ImageNotFoundException, OSError, Exception):
         filename = os.path.join(MSUI_CONFIG_PATH, "failure.png")
@@ -699,7 +958,8 @@ def move_window(os_screen_region, x_drag_rel, y_drag_rel, x_mouse_down_offset=10
     pag.mouseUp()
 
 
-def move_and_setup_layerchooser(os_screen_region, x_move, y_move, x_drag_rel, y_drag_rel, x_mouse_down_offset=220):
+def move_and_setup_layerchooser(os_screen_region, x_move, y_move, x_drag_rel, y_drag_rel, x_mouse_down_offset=220,
+                                drag_to=None):
     """
 
     Move and set up the layer chooser in a given screen region.
@@ -711,6 +971,10 @@ def move_and_setup_layerchooser(os_screen_region, x_move, y_move, x_drag_rel, y_
     :param y_drag_rel: The vertical distance to drag the mouse cursor relative to its current position.
     :param x_mouse_down_offset (optional):  The offset from the left corner of the window where the mouse button
       will be pressed. This is useful to avoid clicking on any buttons or icons within the window. Defaults to 220.
+    :param drag_to (optional): An absolute (x, y) screen target. When given, the grabbed title bar is dragged to
+      that absolute position (pag.dragTo) instead of by the relative (x_drag_rel, y_drag_rel). This lands the
+      dialog deterministically regardless of where it opened -- the grab point is image-relative to the dialog,
+      so its offset from the dialog edge is constant.
 
 
     Example Usage:
@@ -718,18 +982,33 @@ def move_and_setup_layerchooser(os_screen_region, x_move, y_move, x_drag_rel, y_
     move_and_setup_layerchooser((0, 0, 1920, 1080), -50, 0, 100, 200)
 
     """
+    # Search the whole screen: the layer chooser is its own window and may open
+    # outside the topview's region, so restricting the search to os_screen_region
+    # can miss it (or raise a size error when that region runs off-screen).
+    # Keep the default local demo server (localhost:8081): its fixed 2012 demo
+    # data matches the forecast valid/initialisation times the tutorials look
+    # for. (Do not retype a public URL here -- that serves current data and the
+    # date-specific layer templates would no longer match.)
     find_and_click_picture('multilayersdialog-http-localhost-8081.png',
-                           'Url not found', region=os_screen_region)
-    x, y = pag.position()
-    pag.click(x + x_mouse_down_offset, y, interval=2)
-    type_and_key('http://open-mss.org/', interval=0.1)
+                           'Url not found')
     try:
         find_and_click_picture('multilayersdialog-get-capabilities.png',
-                               'Get capabilities not found', region=os_screen_region)
-    except TypeError:
+                               'Get capabilities not found')
+    except Exception:
+        # The get-capabilities button image match is flaky (it can render
+        # slightly differently, ~0.91 confidence). The URL field is still
+        # focused from the click above, so pressing Enter requests the
+        # capabilities as a fallback. (Catch broadly: pyautogui raises its own
+        # ImageNotFoundException class, distinct from pyscreeze's.)
         pag.press(ENTER)
     pag.move(x_move, y_move, duration=1)
-    pag.dragRel(x_drag_rel, y_drag_rel, duration=2)
+    if drag_to is not None:
+        pag.dragTo(drag_to[0], drag_to[1], duration=2, button='left')
+    else:
+        pag.dragRel(x_drag_rel, y_drag_rel, duration=2)
+    # Give the capabilities request time to return and the layer list to populate
+    # and settle, so a template grabbed right after this matches the live dialog.
+    pag.sleep(4)
 
 
 def show_other_widgets():
@@ -787,3 +1066,270 @@ def add_waypoints_to_topview(os_screen_region):
     pag.move(200, 150, duration=1)
     pag.click(interval=2)
     pag.sleep(2)
+
+
+def find_and_click_picture_retry(pic_name, exception_message=None, retries=4, settle=3,
+                                 regenerate=True, **kwargs):
+    """
+    Like find_and_click_picture, but retries when the match fails.
+
+    WMS layer-chooser dialogs keep redrawing while their capabilities load
+    asynchronously, so a freshly grabbed template can briefly mismatch the
+    still-settling live dialog (the match drops below pyautogui's strict default
+    confidence and the click fails). This regenerates the templates
+    (create_tutorial_images) and waits *settle* seconds between attempts, so the
+    click succeeds once the dialog stops changing.
+
+    :param pic_name: template to find and click.
+    :param exception_message: message/exception text on final failure.
+    :param retries: number of attempts.
+    :param settle: seconds to wait between attempts.
+    :param regenerate: refresh the tutorial images before each attempt.
+    :param kwargs: forwarded to find_and_click_picture (region, bounding_box, ...).
+    :returns: the (x, y) clicked position.
+    """
+    last_exc = None
+    for attempt in range(retries):
+        if regenerate:
+            create_tutorial_images()
+        try:
+            return find_and_click_picture(pic_name, exception_message, **kwargs)
+        except Exception as exc:
+            last_exc = exc
+            pag.sleep(settle)
+    raise last_exc if last_exc is not None else Exception(
+        exception_message or f"{pic_name} not found")
+
+
+def maximize_window():
+    """
+    Maximize the active window via its system menu (Alt+Space, then 'x').
+
+    Uses the window system menu rather than the Win+Up shortcut, which is handled
+    by the shell and does not work on the freshly created desktop used by
+    run_isolated.
+    """
+    pag.hotkey(ALT, 'space')
+    pag.sleep(1)
+    pag.press('x')
+    pag.sleep(2)
+
+
+def minimize_window():
+    """
+    Minimize the active window via its system menu (Alt+Space, then 'n').
+
+    See maximize_window for why the system menu is used instead of Win+Down.
+    """
+    pag.hotkey(ALT, 'space')
+    pag.sleep(1)
+    pag.press('n')
+    pag.sleep(2)
+
+
+def waypoint_screen_positions(view_image, anchor_bbox, region=None):
+    """
+    Map the detected waypoint dots in *view_image* to on-screen coordinates.
+
+    The waypoint dots sit on the plot's data area, whose background changes once
+    a WMS layer finishes painting, so matching the salmon dots directly against
+    the screen is racy (the saved image may be captured before the layer paints).
+    Instead we locate a *background-independent* anchor -- a crop of the saved
+    image containing black-on-white chrome such as the plot title or the pressure
+    axis labels, which the WMS layer never covers -- to obtain a reliable
+    image->screen translation, then apply that offset to the dot image-coords.
+
+    The view images are 1:1 with the widget, so once the anchor pins down the
+    plot's screen position the dot coordinates follow by a pure translation.
+
+    :param view_image: e.g. 'sideviewwindow-vertical-flight-profile.png'.
+    :param anchor_bbox: (x0, y0, x1, y1) crop of stable chrome within the image.
+    :param region: optional screen region to search the anchor in.
+    :return: list of (x, y) screen coordinates, one per detected dot (left to
+      right); empty if no dots are found.
+    :raises Exception: if the anchor cannot be located on screen.
+    """
+    dots = detect_waypoint_dots(view_image)
+    if not dots:
+        return []
+    anchor = picture(view_image, bounding_box=anchor_bbox)
+    loc = (pag.locateCenterOnScreen(anchor, region=region) if region is not None
+           else pag.locateCenterOnScreen(anchor))
+    if loc is None:
+        raise Exception(f'anchor {anchor_bbox} not found for {view_image}')
+    ax = (anchor_bbox[0] + anchor_bbox[2]) / 2
+    ay = (anchor_bbox[1] + anchor_bbox[3]) / 2
+    off_x, off_y = loc[0] - ax, loc[1] - ay
+    return [(int(x + off_x), int(y + off_y)) for (x, y) in dots]
+
+
+def zoom_out_map(zoom_button_image, view_image, anchor_bbox, region=None,
+                 factor=1.5, exception_message='Zoom button not found'):
+    """
+    Zoom the top-view map OUT by *factor*, centered on the map.
+
+    Used to reveal a waypoint just outside the current view -- e.g. Kiruna at
+    67.8 N is north of the Europe map edge (65 N); the European waypoints are
+    already visible, so zooming out around the map centre expands the view
+    symmetrically (lat 35..65 -> ~27..73 at factor 1.5) and brings Kiruna in.
+
+    The matplotlib zoom tool zooms out with the RIGHT button by rubber-banding a
+    rectangle that the current view is compressed into; a *centered* box sized
+    1/factor of the map's data area expands the view by *factor* equally in both
+    axes (so the equal-aspect basemap does not skew it -- an off-centre waypoint
+    box instead pushes the view away from the waypoints, missing the north).
+
+    :param zoom_button_image: template of the zoom toolbar button.
+    :param view_image: clean top-view image (used to find the map frame + anchor).
+    :param anchor_bbox: (x0, y0, x1, y1) crop of stable chrome in view_image.
+    :param region: screen region of the top-view window.
+    :param factor: zoom-out factor (>1); the view extent grows by this factor.
+    """
+    x0, y0, x1, y1 = detect_map_frame(view_image)
+    anchor = picture(view_image, bounding_box=anchor_bbox)
+    loc = (pag.locateCenterOnScreen(anchor, region=region) if region is not None
+           else pag.locateCenterOnScreen(anchor))
+    if loc is None:
+        raise Exception(f'anchor {anchor_bbox} not found for {view_image}')
+    off_x = loc[0] - (anchor_bbox[0] + anchor_bbox[2]) / 2
+    off_y = loc[1] - (anchor_bbox[1] + anchor_bbox[3]) / 2
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    half_w, half_h = (x1 - x0) / (2 * factor), (y1 - y0) / (2 * factor)
+    left, right = int(cx - half_w + off_x), int(cx + half_w + off_x)
+    top, bottom = int(cy - half_h + off_y), int(cy + half_h + off_y)
+    # Activate the zoom tool, then rubber-band the centered box with the RIGHT
+    # button (zoom out).
+    find_and_click_picture(zoom_button_image, exception_message, region=region)
+    pag.moveTo(left, top, duration=1)
+    pag.dragTo(right, bottom, duration=2, button='right')
+    pag.sleep(5)
+
+
+def add_waypoint_via_tableview(name=None, lat=None, lon=None, region=None):
+    """
+    Append a waypoint to the flight track via the Table View, by name or coords.
+
+    The new waypoint becomes the LAST one (and shows in the top view, which
+    shares the flight track). Pass either *name* -- a known location from the MSS
+    'locations' config (e.g. "Kiruna"), resolved to its coordinates -- or an
+    explicit *lat*/*lon*. Setting the coordinates makes MSS auto-fill the location
+    name when they match a known location, so a named waypoint ends up labelled.
+
+    The Table View must already be open, maximized and focused. The "insert"
+    button is Add-Waypoint-To-Flight-Track: it inserts behind the current
+    selection, so we first jump to the last row (Ctrl+End); the new row then
+    becomes the last one and is auto-selected at its Location cell, from where we
+    key across to the Lat/Lon cells (columns 1 and 2) and type the values.
+    Because we edit the last row, committing with Enter cannot push the selection
+    to a row below it.
+
+    :param name: location name resolved via config_loader('locations').
+    :param lat: latitude (used when name is None).
+    :param lon: longitude (used when name is None).
+    :param region: screen region of the table view window.
+    """
+    from mslib.msui.utils.config import config_loader
+    from PyQt5.QtCore import QLocale
+    if name is not None:
+        locations = config_loader(dataset='locations')
+        if name not in locations:
+            raise Exception(f'unknown location {name!r}: not in the MSS locations config')
+        lat, lon = locations[name]
+    if lat is None or lon is None:
+        raise Exception('add_waypoint_via_tableview needs a known name or both lat and lon')
+
+    # The table view parses cell input with QLocale, so the decimal separator must
+    # match the system locale (e.g. a comma on a German Windows) -- otherwise a
+    # '.' is read as a thousands separator and the value is rejected.
+    decimal_point = QLocale().decimalPoint()
+    lat_str = f'{lat}'.replace('.', decimal_point)
+    lon_str = f'{lon}'.replace('.', decimal_point)
+
+    # Focus the table and select the last row so the new waypoint is appended.
+    # A click ~50 px below the top hits a data row rather than the column header.
+    pag.click(200, 120, duration=1)
+    pag.sleep(1)
+    pag.hotkey(CTRL, 'end')
+    pag.sleep(1)
+    find_and_click_picture('tableviewwindow-insert.png',
+                           'Table view insert/add-waypoint button not found',
+                           region=region)
+    pag.sleep(1)
+    # Key over to the Lat (column 1) then Lon (column 2) cell and type the values;
+    # F2 opens the cell editor, type_and_key selects-all + types + commits (Enter).
+    pag.press('right')
+    pag.press('f2')
+    type_and_key(lat_str)
+    pag.sleep(1)
+    pag.press('right')
+    pag.press('f2')
+    type_and_key(lon_str)
+    pag.sleep(1)
+
+
+def detect_waypoint_dots(view_image):
+    """
+    Locate the flight-track waypoint dots in a tutorial view image.
+
+    MSS renders the waypoints as salmon (RGB 255, 127, 127) dots with a small
+    black number, on top of the side-view profile or the top-view map. This
+    returns their centre coordinates (x, y) within the image, sorted left to
+    right -- which, for the side view, is the waypoint order.
+
+    :param view_image: Name of a view image in the tutorial_images directory,
+      e.g. 'sideviewwindow-vertical-flight-profile.png'.
+    :return: A list of (x, y) integer centre coordinates, sorted by x.
+    """
+    import numpy as np
+    from scipy import ndimage
+    from PIL import Image
+    arr = np.asarray(Image.open(picture(view_image)).convert('RGB')).astype(int)
+    r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
+    # The waypoint markers are salmon: ~(255, 127, 127) round dots in the side
+    # view, and lighter ~(255, 152, 152) number boxes in the top view.
+    mask = (r >= 250) & (g >= 118) & (g <= 162) & (b >= 118) & (b <= 162)
+    labels, count = ndimage.label(mask)
+    sizes = ndimage.sum(mask, labels, range(1, count + 1))
+    centres = ndimage.center_of_mass(mask, labels, range(1, count + 1))
+    dots = [(int(x), int(y)) for (y, x), size in zip(centres, sizes) if size >= 6]
+    return sorted(dots)
+
+
+def detect_map_frame(view_image):
+    """
+    Return the (x0, y0, x1, y1) image bbox of a top-view map's axes frame.
+
+    The map is bounded by a dark rectangle (the matplotlib axes spines). This
+    finds the outermost full-height/full-width dark lines, i.e. the plot box, so
+    callers can work in map-data coordinates (e.g. to centre a zoom).
+    """
+    import numpy as np
+    from PIL import Image
+    arr = np.asarray(Image.open(picture(view_image)).convert('RGB'))
+    h, w, _ = arr.shape
+    dark = arr.mean(axis=2) < 80
+    cols = [x for x in range(w) if dark[:, x].sum() > h * 0.5]
+    rows = [y for y in range(h) if dark[y, :].sum() > w * 0.5]
+    if not cols or not rows:
+        raise Exception(f'map frame not found in {view_image}')
+    return (min(cols), min(rows), max(cols), max(rows))
+
+
+def paste_text(text):
+    """
+    Enter arbitrary text into the focused field, layout-independently.
+
+    On Windows the text is pasted via the clipboard instead of typed, so
+    characters pyautogui cannot produce on a non-US keyboard layout work too --
+    e.g. '@' is AltGr+Q on a German layout and pag.typewrite would send Shift+2
+    (a '"'), mangling an email address. On other platforms the text is typed.
+
+    :param text: The text to enter (no trailing key press).
+    """
+    if sys.platform == 'win32':
+        subprocess.run('clip', input=text, text=True, shell=True, check=False)
+        pag.sleep(1)
+        pag.hotkey(CTRL, 'v')
+    else:
+        pag.typewrite(text, interval=0.1)
+    pag.sleep(1)

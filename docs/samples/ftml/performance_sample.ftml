@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+  <FlightTrack version="11.0.0">
+    <ListOfWaypoints>
+      <Waypoint location="" lat="49.65990843688685" lon="30.66429972904791" flightlevel="0">
+        <Comments></Comments>
+      </Waypoint>
+      <Waypoint location="Stuttgart" lat="48.78" lon="9.18" flightlevel="292.0">
+        <Comments></Comments>
+      </Waypoint>
+      <Waypoint location="" lat="46.85695599364665" lon="-13.622348874147463" flightlevel="127.0">
+        <Comments></Comments>
+      </Waypoint>
+      <Waypoint location="" lat="33.96337475474168" lon="-29.87947304494071" flightlevel="199.0">
+        <Comments></Comments>
+      </Waypoint>
+      <Waypoint location="" lat="55.26581332336728" lon="-31.56124451088482" flightlevel="228.0">
+        <Comments></Comments>
+      </Waypoint>
+      <Waypoint location="" lat="63.1140801644399" lon="24.497804353919435" flightlevel="324.0">
+        <Comments></Comments>
+      </Waypoint>
+      <Waypoint location="" lat="39.008689152574064" lon="24.497804353919435" flightlevel="153.0">
+        <Comments></Comments>
+      </Waypoint>
+      <Waypoint location="" lat="49.65990843688685" lon="30.66429972904791" flightlevel="0">
+        <Comments></Comments>
+      </Waypoint>
+    </ListOfWaypoints>
+  </FlightTrack>

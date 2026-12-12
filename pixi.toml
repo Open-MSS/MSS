@@ -215,6 +215,21 @@ python-mss = "*"
 # (Wayland users additionally need wl-clipboard).
 xclip = "*"
 
+# run_isolated.py (the isolated-desktop launcher) is Windows-only and uses the
+# Win32 desktop/process APIs via pywin32. Scope it to win-64 so the Linux/macOS
+# tutorial environments are unaffected.
+[feature.tutorials.target.win-64.dependencies]
+pywin32 = "*"
+
+[feature.tutorials.tasks]
+# Shrink the tutorial recordings with ffmpeg (H.264). Screen captures compress by
+# ~95 % with no visible quality loss -- run before bundling them into the docs
+# tutorials.zip. ffmpeg comes with this environment via opencv. With no arguments
+# it shrinks every <name>_<date>.mp4 in tutorials/recordings/ in place; pass files
+# or --crf / --preset to tune. run_isolated.py also calls this automatically after
+# a clean recording unless MSS_TUTORIAL_SHRINK is set to a false value.
+shrink-videos = "python -m tutorials.utils.video"
+
 [feature.docs.dependencies]
 sphinx = "*"
 sphinx_rtd_theme = "*"

@@ -1,0 +1,22 @@
+Hello folks! Today we will learn how to manage an MSColab user account.
+
+
+Before you can collaborate on flight planning through MSColab you need a user account on an MSColab server.
+
+
+So, let us connect to the MSColab server first.
+
+
+Now we create a new user account by filling in the username, the email address and a password.
+
+
+Once the account is created and we are logged in, we open the user profile.
+
+
+Here we can personalise the account. We change the profile picture, the avatar, to the MSS logo.
+
+
+Finally, when an account is no longer needed, it can be deleted again from the profile.
+
+
+We delete the account and close the MSS main window.

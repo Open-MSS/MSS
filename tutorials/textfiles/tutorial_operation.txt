@@ -1,0 +1,28 @@
+Hello folks! Today we will learn how to maintain an MSColab operation.
+
+
+An operation in MSColab is a shared flight planning project. After it has been created it can be maintained, that is, its information can be changed and the operation can be archived or deleted.
+
+
+So, let us connect to the MSColab server and create a user and an operation first.
+
+
+Now we open the Operation menu and go to Maintenance.
+
+
+Here we change the description of the operation to something more meaningful.
+
+
+We also change the category of the operation.
+
+
+Suppose an operation is finished and we no longer need it in the active list. We can archive it.
+
+
+The archived operation moves into the Operation Archive, from where we can re-open it.
+
+
+We unarchive the operation so that it becomes an active operation again.
+
+
+Finally, when an operation is really not needed anymore, we delete it, confirm the information dialog, log out and close the MSS main window.
