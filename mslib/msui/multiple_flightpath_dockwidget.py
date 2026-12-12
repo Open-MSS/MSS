@@ -303,6 +303,14 @@ class TrackList(QtCore.QIdentityProxyModel):
         for name in not_loaded:
             self.not_loaded.emit(name)
 
+    def reproject(self):
+        """
+        Draws the lines again on a changed map, with the waypoints they have
+        """
+        for patch in self.patches.values():
+            patch.remove()
+            patch.draw()
+
     def legend(self):
         """
         (name, colour, line style) of the tracks checked, the active one included
@@ -460,7 +468,7 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
             list_view.setModel(tracks)
             list_view.selectionModel().currentChanged.connect(self.current_changed)
             tracks.drawn.connect(self.update_legend)
-            tracks.drawn.connect(self.show_style)
+            tracks.drawn.connect(self.update_controls)
             tracks.not_loaded.connect(self.not_loaded)
 
         self.cbSlectAll1.stateChanged.connect(self.select_all_flight_tracks)
@@ -475,6 +483,7 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         self.ui.signal_ft_vertices_color_change.connect(self.ft_vertices_color)
         self.ui.signal_login_mscolab.connect(self.login)
         self.ui.signal_logout_mscolab.connect(self.logout)
+        self.view.redrawn.connect(self.map_redrawn)
 
         if mscolab_server_url is not None:
             self.operations.log_in(mscolab_server_url, token)
@@ -523,6 +532,10 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
     def select_all_operations(self, state):
         self.operations.set_checked(self.operations.keys(), state == QtCore.Qt.Checked)
 
+    def map_redrawn(self):
+        for tracks, _ in self.lists():
+            tracks.reproject()
+
     def update_legend(self):
         self.view.update_flightpath_legend(self.flight_tracks.legend() + self.operations.legend())
 
@@ -547,20 +560,31 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         return None, None
 
     def show_style(self):
+        """
+        Shows the style of the current track in the style options. Only the style options change it afterwards, they
+        keep what the user entered.
+        """
+        tracks, key = self.current_track()
+        if key is not None:
+            style = tracks.style(key)
+            with QtCore.QSignalBlocker(self.dsbx_linewidth), QtCore.QSignalBlocker(self.hsTransparencyControl), \
+                    QtCore.QSignalBlocker(self.cbLineStyle):
+                self.dsbx_linewidth.setValue(style.linewidth)
+                self.hsTransparencyControl.setValue(round(style.transparency * 100))
+                self.cbLineStyle.setCurrentText(self.line_styles_reverse.get(style.line_style, "Solid"))
+        self.update_controls()
+
+    def update_controls(self):
+        """
+        Enables the style options for a track the user can style, and says why not
+        """
         tracks, key = self.current_track()
         editable = tracks is not None and tracks.editable(key)
         for control in (self.pushButton_color, self.dsbx_linewidth, self.hsTransparencyControl, self.cbLineStyle):
             control.setEnabled(editable)
         if key is None:
             self.show_hint("Status: Select a flighttrack/operation")
-            return
-        style = tracks.style(key)
-        with QtCore.QSignalBlocker(self.dsbx_linewidth), QtCore.QSignalBlocker(self.hsTransparencyControl), \
-                QtCore.QSignalBlocker(self.cbLineStyle):
-            self.dsbx_linewidth.setValue(style.linewidth)
-            self.hsTransparencyControl.setValue(int(style.transparency * 100))
-            self.cbLineStyle.setCurrentText(self.line_styles_reverse.get(style.line_style, "Solid"))
-        if editable:
+        elif editable:
             self.show_hint("Status: ✔ flight track selected")
         elif key == tracks.active:
             self.show_hint("Status: You can change line attributes of the active flighttrack through options only.")

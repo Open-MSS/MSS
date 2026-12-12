@@ -397,3 +397,48 @@ def test_the_dock_does_not_change_the_main_list(main_window):
     assert item.text() == item.flighttrack_model.name != "renamed"
     assert item.data(QtCore.Qt.CheckStateRole) is None
     assert not tracks.flags(tracks.index(1, 0)) & QtCore.Qt.ItemIsEditable
+
+
+def test_lines_follow_a_change_of_the_map(main_window, qtbot):
+    """The dock drew its lines once, they stayed where they were on the old map after a change of the map section"""
+    main_window, multiple_flightpath_widget = main_window
+    activate_flight_track_at_index(main_window, 0)
+    drawn = dock_keys(multiple_flightpath_widget)[1]
+    assert drawn in multiple_flightpath_widget.flight_tracks.patches
+    view = multiple_flightpath_widget.view
+    sections = multiple_flightpath_widget.ui.cbChangeMapSection
+    with qtbot.waitSignal(view.redrawn, timeout=20000):
+        sections.setCurrentIndex(1)
+        sections.activated.emit(1)
+    line = multiple_flightpath_widget.flight_tracks.patches[drawn].patches[0][0]
+    lat, lon = zip(*mf.lat_lon(drawn))
+    x, y = view.map.gcpoints_path(lon, lat)
+    assert list(line.get_xdata()) == pytest.approx(list(x))
+    assert list(line.get_ydata()) == pytest.approx(list(y))
+
+
+def test_typing_a_line_width(main_window):
+    """The dock put the style back into its options after each change: '3.5' typed into the line width became 3.00"""
+    main_window, multiple_flightpath_widget = main_window
+    activate_flight_track_at_index(main_window, 0)
+    click_on_flight_track_in_docking_widget_at_index(multiple_flightpath_widget, 1)
+    linewidth = multiple_flightpath_widget.dsbx_linewidth
+    linewidth.lineEdit().selectAll()
+    QtTest.QTest.keyClicks(linewidth, f"3{linewidth.locale().decimalPoint()}5")
+    assert linewidth.value() == 3.5
+    assert style_of(multiple_flightpath_widget, current_key(multiple_flightpath_widget)).linewidth == 3.5
+
+
+def test_moving_the_transparency_slider(main_window):
+    """The dock put int(0.29 * 100) == 28 back on the slider: it got stuck at 28 and 56"""
+    main_window, multiple_flightpath_widget = main_window
+    activate_flight_track_at_index(main_window, 0)
+    click_on_flight_track_in_docking_widget_at_index(multiple_flightpath_widget, 1)
+    slider = multiple_flightpath_widget.hsTransparencyControl
+    slider.setValue(28)
+    QtTest.QTest.keyClick(slider, QtCore.Qt.Key_Right)
+    assert slider.value() == 29
+    assert style_of(multiple_flightpath_widget, current_key(multiple_flightpath_widget)).transparency == 0.29
+    click_on_flight_track_in_docking_widget_at_index(multiple_flightpath_widget, 0)
+    click_on_flight_track_in_docking_widget_at_index(multiple_flightpath_widget, 1)
+    assert slider.value() == 29
