@@ -70,6 +70,15 @@ class Test_MSSLinearViewWindow:
         yield
         self.window.hide()
 
+    def test_layer_url_with_a_port(self):
+        # autoplot takes the server URL of the selected layer, a port must not cut it
+        self.window.layer_val_changed("http://localhost:8081/: Divergence | ecmwf_EUR_LL015.PLDiv01")
+        assert self.window.currurl == "http://localhost:8081/"
+        assert self.window.currlayer == "ecmwf_EUR_LL015.PLDiv01"
+        self.window.layer_val_changed("https://example.org/wms: Temperature | t")
+        assert self.window.currurl == "https://example.org/wms"
+        assert self.window.currlayer == "t"
+
     def test_copy_figure_to_clipboard(self):
         QtWidgets.QApplication.clipboard().clear()
         self.window.mpl.navbar._actions['copy_figure'].trigger()
