@@ -120,7 +120,7 @@ def test_eqpt_approx_without_water_vapour():
     (101325., 305.),
 ])
 def test_rel_hum_at_saturation(p, t):
-    # saturated air (IFS Cy43r1 Part IV, eqs. 7.4 and 7.92-7.94) must give 100 %
+    # #3416: saturated air (IFS Cy43r1 Part IV, eqs. 7.4 and 7.92-7.94) must give 100 %
     es_w = 611.21 * np.exp(17.502 * (t - 273.16) / (t - 32.19))
     es_i = 611.21 * np.exp(22.587 * (t - 273.16) / (t + 0.7))
     alpha = np.clip((t - 250.16) / (273.16 - 250.16), 0, 1) ** 2
