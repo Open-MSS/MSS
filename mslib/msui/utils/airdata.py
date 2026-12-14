@@ -35,6 +35,8 @@ from PyQt5 import QtCore, QtWidgets
 import logging
 import time
 
+import keyring
+
 from mslib.msui.utils.auth import del_password_from_keyring, get_password_from_keyring, \
     save_password_to_keyring
 from mslib.msui.utils.constants import MSUI_CONFIG_PATH
@@ -150,7 +152,12 @@ def get_openaip_api_key():
     """
     Returns the openAIP API key from the keyring, or None
     """
-    key = get_password_from_keyring(service_name=OPENAIP_KEY_SERVICE, username=OPENAIP_KEY_USER)
+    try:
+        key = get_password_from_keyring(service_name=OPENAIP_KEY_SERVICE, username=OPENAIP_KEY_USER)
+    except keyring.errors.NoKeyringError as ex:
+        # no keyring: the user is asked, and the key is used for this download only
+        logging.info("Can't use Keyring on your system: %s", ex)
+        return None
     return key.strip() if key and key.strip() else None
 
 
@@ -185,12 +192,17 @@ def download_airspace(country, api_key):
     items = []
     page = 1
     while page:
-        # the key goes in the header, not in the URL, so it is in no log
+        # the key goes in the header, not in the URL, so it is in no log; redirects are not followed,
+        # requests would send the header to another server too
         response = requests.get(OPENAIP_AIRSPACES_URL,
                                 params={"country": country.upper(), "page": page, "limit": OPENAIP_PAGE_LIMIT},
-                                headers={"x-openaip-api-key": api_key}, timeout=(5, 60))
+                                headers={"x-openaip-api-key": api_key}, timeout=(5, 60), allow_redirects=False)
         if response.status_code in (401, 403):
             raise OpenAIPKeyError(response.status_code)
+        if response.is_redirect:
+            raise requests.exceptions.HTTPError(
+                f"openAIP answered with a redirect (HTTP {response.status_code}), which is not followed",
+                response=response)
         response.raise_for_status()
         data = response.json()
         items.extend({key: item.get(key) for key in ("name", "country", "geometry", "upperLimit", "lowerLimit")}
@@ -255,15 +267,19 @@ def read_airspace_file(path):
     airspaces = []
     for item in json.loads(path.read_text(encoding="utf8"))["items"]:
         try:
+            polygon = [(float(lon), float(lat)) for lon, lat in item["geometry"]["coordinates"][0]]
+            if not polygon:
+                raise ValueError("empty polygon")
             airspaces.append({
                 "name": item["name"],
-                "polygon": [(float(lon), float(lat)) for lon, lat in item["geometry"]["coordinates"][0]],
+                "polygon": polygon,
                 "top": _limit_km(item["upperLimit"]),
                 "bottom": _limit_km(item["lowerLimit"]),
                 "country": item["country"],
             })
         except (KeyError, IndexError, TypeError, ValueError) as ex:
-            logging.warning("Skipped airspace %s of %s: %r", item.get("name"), path.name, ex)
+            logging.warning("Skipped airspace %s of %s: %r",
+                            item.get("name") if isinstance(item, dict) else item, path.name, ex)
     return airspaces
 
 

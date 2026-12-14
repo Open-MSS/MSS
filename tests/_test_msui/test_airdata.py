@@ -321,3 +321,46 @@ def test_get_openaip_api_key(openaip_key):
     for missing in ["", "  ", None]:
         with mock.patch("mslib.msui.utils.airdata.get_password_from_keyring", return_value=missing):
             assert get_openaip_api_key() is None
+
+
+@mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=("key-typed-in", True))
+@mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.Yes)
+def test_update_airspace_without_keyring(mockbox, gettext):
+    """ without a usable keyring the key typed in is used for the download """
+    _cleanup_test_files()
+    no_keyring = keyring.errors.NoKeyringError("no keyring")
+    with mock.patch("keyring.get_credential", side_effect=no_keyring), \
+            mock.patch("keyring.set_password", side_effect=no_keyring), \
+            mock.patch("mslib.msui.utils.airdata.requests.get", side_effect=_pages([SOFIA_TMA])) as get:
+        assert get_openaip_api_key() is None
+        update_airspace(force_download=True, countries=["bg"])
+    assert get.call_args.kwargs["headers"] == {"x-openaip-api-key": "key-typed-in"}
+    assert (AIPDIR / "bg_asp.json").exists()
+
+
+@mock.patch("PyQt5.QtWidgets.QMessageBox.information")
+@mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.Yes)
+def test_update_airspace_redirect_not_followed(mockbox, infobox, openaip_key):
+    """ a redirect could send the key to another server; it is not followed """
+    _cleanup_test_files()
+    redirect = _response(302, "")
+    redirect.headers["Location"] = "https://elsewhere.invalid/airspaces"
+    with mock.patch("mslib.msui.utils.airdata.requests.get", side_effect=[redirect]) as get:
+        update_airspace(force_download=True, countries=["bg"])
+    assert get.call_count == 1
+    assert get.call_args.kwargs["allow_redirects"] is False
+    infobox.assert_called_once()
+    assert "redirect" in infobox.call_args[0][2]
+    assert not (AIPDIR / "bg_asp.json").exists()
+
+
+@pytest.mark.parametrize("broken", [
+    None,
+    {**SOFIA_CTR, "geometry": {"type": "Polygon", "coordinates": [[]]}},
+])
+@mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.No)
+def test_get_airspaces_skips_broken_records(mockbox, broken):
+    """ a broken record (no mapping, empty polygon) is skipped, the others are drawn """
+    _cleanup_test_files()
+    (AIPDIR / "bg_asp.json").write_text(json.dumps({"country": "BG", "items": [broken, SOFIA_TMA]}))
+    assert [airspace["name"] for airspace in get_airspaces(countries=["bg"])] == ["TMA 1 SOFIA 123.700"]
