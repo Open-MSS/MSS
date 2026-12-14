@@ -5,8 +5,8 @@ The tool chain for tutorials are automatically generated tutorials by use of pyt
 perform different tasks and hence, demonstrating and explaining to the user various parts of the MSS software. It tells
 the user about the different technical aspects of MSS which a new user would take time to know that, otherwise.
 
-There are nine such total automating scripts that are meant for explaining nine such parts or sub parts of MSS software
-and it's use.
+There are twelve such total automating scripts that are meant for explaining twelve such parts or sub parts of MSS
+software and it's use.
 Listing them below as:
 
 * tutorial_hexagoncontrol.py for explaining hexagon control in table view.
@@ -15,17 +15,23 @@ Listing them below as:
 
 * tutorial_mscolab.py for understanding mscolab feature of MSS.
 
+* tutorial_operation.py for demonstrating the maintenance of an mscolab operation (change description/category, archive, unarchive, delete).
+
 * tutorial_performancesettings.py for giving a demo what is there in performance settings of table view.
 
 * tutorial_remotesensing.py for demonstrating remote sensing dockwidget of topview.
 
 * tutorial_satellitetrack.py for demonstrating satellite track dockwidget of topview.
 
+* tutorial_useraccount.py for demonstrating the mscolab user account lifecycle (create user, change avatar, delete account).
+
 * tutorial_views.py for demonstrating the top view, sideview, table view and linear view together.
 
 * tutorial_waypoints.py for demonstrating how to place waypoints in topview.
 
 * tutorial_wms.py for explaining web map service section of topview.
+
+* tutorial_work_async.py for demonstrating the mscolab "Work Asynchronously" (local editing) mode.
 
 Other important files with their functions are as follows:
 
@@ -175,6 +181,23 @@ The generated video size is too large, so if you want to reduce the size, you ca
     $ cd MSS/tutorials/recordings/
     (mssdev)$ ffmpeg -i last_recording.mp4 -vcodec h264 -acodec mp2 output.mp4
 
+The screen recordings are mostly static UI, so re-encoding them to H.264 shrinks
+them by about 95 % with no visible quality loss. This is wired into the tutorials,
+so you normally do not run ffmpeg by hand for it:
+
+* ``run_isolated.py`` shrinks the finished recording automatically after a clean
+  run (set ``MSS_TUTORIAL_SHRINK`` to a false value, e.g. ``MSS_TUTORIAL_SHRINK=0``,
+  to skip it).
+* to (re)compress files yourself, use the ``shrink-videos`` task ::
+
+    pixi run -e tutorials shrink-videos                 # all <name>_<date>.mp4 in recordings/
+    pixi run -e tutorials shrink-videos --crf 30        # smaller / slightly lower quality
+    pixi run -e tutorials shrink-videos path/to/one.mp4
+
+  ``--crf`` is the quality/size dial (lower is bigger/better, higher is smaller;
+  default 28). The file is shrunk in place. ffmpeg comes with the tutorials
+  environment via opencv.
+
 For trimming the videos from a start (00:14:00) and end time (05:19:00), you can ::
 
     $ cd MSS/tutorials/recordings/
@@ -201,3 +224,40 @@ batch scripts
 Two batch scripts can be used to create tutorials.
 `start_tutorial.sh` is to create one tutorial and `tutorials.batch`
 is used to create all tutorials.
+
+
+Isolated runs on Windows (run_isolated.py)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+On Linux a tutorial can be recorded without taking over your screen by running
+it under a virtual framebuffer, e.g. ::
+
+    xvfb-run --server-args="-screen 0 1920x1080x24" ./start_tutorial.sh python ./tutorial_waypoints.py --no-dry-run
+
+Windows has no ``xvfb``, and ``QT_QPA_PLATFORM=offscreen`` renders the GUI to a
+buffer that pyautogui can neither see nor click. Instead, ``run_isolated.py``
+runs a tutorial on a dedicated Windows desktop: it creates a separate desktop,
+makes it the active (input) desktop only for the duration of the run, executes
+the tutorial there, and switches back to your original desktop afterwards. The
+recording still captures the real, fully rendered GUI (the user's point of
+view), and your normal desktop is restored when the run finishes -- even if the
+tutorial fails or times out.
+
+Run it from the repository root in the ``tutorials`` pixi environment ::
+
+    pixi run -e tutorials python -m tutorials.run_isolated                   # waypoints (default)
+    pixi run -e tutorials python -m tutorials.run_isolated tutorial_waypoints
+    pixi run -e tutorials python -m tutorials.run_isolated tutorial_wms
+
+Recordings are written to ``MSS/tutorials/recordings/`` as usual.
+
+**Notes**
+
+* Windows only. On Linux use ``start_tutorial.sh`` with ``xvfb-run`` (above).
+* While a run is in progress the dedicated desktop is the visible one, so on an
+  unattended or headless server the automation effectively runs in the
+  background; anyone viewing the console would see it until it switches back.
+* A **Full HD** screen is recommended, as for a visible run -- at smaller
+  resolutions some on-screen elements may be clipped and not recognised.
+* It does not change the keyboard-layout requirement; the US-layout note under
+  *System Requirements* still applies.

@@ -43,7 +43,10 @@ def automate_kml():
     _create_and_load_kml_files()
     _change_color_and_linewidth()
     print("\nAutomation is over for this tutorial. Watch next tutorial for other functions.")
-    finish(close_widgets=1)
+    # close_widgets counts the open views plus the main window (each closed with an
+    # alt+f4 + confirm): kml has one view, so 2 -- with 1 the main window stayed
+    # open on Windows and the recording never finished cleanly.
+    finish(close_widgets=2)
 
 
 def _switch_to_europe_map():
@@ -90,11 +93,13 @@ def _change_color_and_linewidth():
     create_tutorial_images()
     pag.move(-200, 0, duration=1)
     pag.click(interval=2)
-    # locate the "red" swatch image and click it, wherever the dialog opens
+    # Change the color twice to two clearly different colors (red, then blue).
+    # select_color already opens the color dialog itself (and clicking a swatch
+    # calls accept(), closing it), so do NOT click the "Change Color" button again
+    # between the two calls: that extra click opened a second color dialog that the
+    # next selection left open, covering the map.
     select_color('topviewwindow-change-color.png', 'red')
-    find_and_click_picture('topviewwindow-change-color.png',
-                           "'Change Color' button not found on the screen.")
-    select_color('topviewwindow-change-color.png', 'yellow')
+    select_color('topviewwindow-change-color.png', 'blue')
     create_tutorial_images()
     _change_linewidth('topviewwindow-200.png', lambda: (pag.hotkey(CTRL, 'a'),
                                                         [pag.press('down') for _ in range(8)],

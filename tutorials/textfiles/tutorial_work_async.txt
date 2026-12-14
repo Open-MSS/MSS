@@ -1,0 +1,22 @@
+Hello folks! Today we will learn about the "Work Asynchronously" mode of MSColab.
+
+
+Normally, when you edit an operation in MSColab, every change is sent to the server straight away and all collaborators see it immediately.
+
+
+Sometimes, however, you want to try out changes locally first and only send them to the server when you are happy with them. For that we use the "Work Asynchronously" mode.
+
+
+So, let us connect to the MSColab server and create a user and an operation first.
+
+
+Now we switch the operation to "Work Asynchronously". From now on our changes stay on our local machine.
+
+
+We open a Top View and make a local change to the waypoints of the flight track.
+
+
+When we are satisfied with the local version, we save it back to the server, so that the collaborators receive our changes.
+
+
+Finally we switch the operation back to working online, delete it, log out and close the MSS main window.
