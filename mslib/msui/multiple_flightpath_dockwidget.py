@@ -322,6 +322,12 @@ class TrackList(QtCore.QIdentityProxyModel):
     def schedule_refresh(self):
         self._refresh_timer.start()
 
+    def refresh_pending(self):
+        """
+        Whether the main list changed and the dock hasn't looked at it yet
+        """
+        return self._refresh_timer.isActive()
+
     def refresh(self):
         """
         Shows and draws the main list as it is now
@@ -547,12 +553,12 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
     def shows_not_loaded(self):
         """
         Whether the status line keeps saying that the dock couldn't load a track: while that track is listed and not
-        drawn, across the redraws of a switch or of a change of the main list; not once it is drawn, after a logout or
-        when the user selects a track
+        drawn, across the redraws of a switch or of a change of the main list; not once it is drawn, by the dock or as
+        the active one by the top view, after a logout or when the user selects a track
         """
         if self.not_loaded_track is not None:
             tracks, key = self.not_loaded_track
-            if key in tracks.keys() and key not in tracks.patches:
+            if key in tracks.keys() and key not in tracks.patches and key != tracks.active:
                 return True
             self.not_loaded_track = None
         return False

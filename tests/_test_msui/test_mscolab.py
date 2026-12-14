@@ -748,7 +748,7 @@ class Test_Mscolab:
         """
         self._login_with_closed_multiple_flightpath_topview(qtbot)
         self.window.mscolab.reload_operations()
-        self._process_queued(qtbot)
+        self._wait_for_the_docks(qtbot)
         assert self.window.get_active_views() == []
 
     def test_logout_after_closing_a_topview_with_multiple_flightpath(self, qtbot):
@@ -901,17 +901,20 @@ class Test_Mscolab:
         self.window.mscolab.logout()
         assert dock.operations.mscolab_server_url is None
 
-    def _process_queued(self, qtbot):
-        # queued slots and timers of 0 ms started before, e.g. the dock's look at the changed main list, run first
+    def _wait_for_the_docks(self, qtbot):
+        # Queued slots run first, then the docks look at the changed main lists, with a timer of 0 ms. A callback of
+        # 0 ms runs before that timer: only on some platforms the loop that waits for it runs the timer as well.
         with qtbot.waitCallback() as callback:
             QtCore.QTimer.singleShot(0, callback)
+        lists = [tracks for view in self.window.get_active_views() for tracks in view.findChildren(mf.TrackList)]
+        qtbot.wait_until(lambda: not any(tracks.refresh_pending() for tracks in lists))
 
     def _remove_from_main_list(self, qtbot, op_id):
         # deleted by someone else, a revoked permission does the same; msui activates a local flight track if it
         # was the active operation
         with mock.patch("mslib.msui.mscolab.show_popup"):
             self.window.mscolab.handle_operation_deleted(op_id)
-        self._process_queued(qtbot)
+        self._wait_for_the_docks(qtbot)
 
     def _add_operation_for_user(self, path):
         from mslib.mscolab.seed import add_operation, add_user_to_operation
@@ -1037,7 +1040,7 @@ class Test_Mscolab:
                 action.trigger()
                 qtbot.wait_until(lambda: name not in main_paths())
             if change == "unarchived":
-                self._process_queued(qtbot)
+                self._wait_for_the_docks(qtbot)
                 assert second not in self._dock_operations(topview)
                 browser = self.window.mscolab.operation_archive_browser
                 archived = browser.listArchivedOperations
@@ -1053,7 +1056,7 @@ class Test_Mscolab:
         else:
             self.window.filterCategoryCb.setCurrentText("default")
             qtbot.wait_until(lambda: "second" not in main_paths())
-        self._process_queued(qtbot)
+        self._wait_for_the_docks(qtbot)
         self._check_dock_lists_the_main_list(topview)
 
     def test_multiple_flightpath_dock_draws_once_per_check_of_the_user(self, qtbot):
@@ -1071,7 +1074,7 @@ class Test_Mscolab:
         second, third, fourth = (self.window.mscolab.get_op_id(name) for name in ("second", "third", "fourth"))
         # fourth comes later, as with a new permission
         self.window.mscolab.delete_operation_from_list(fourth)
-        self._process_queued(qtbot)
+        self._wait_for_the_docks(qtbot)
         with self._count_operation_draws() as drawn:
             self._check(dock.operations, second)
             assert drawn.call_count == 1
@@ -1170,7 +1173,7 @@ class Test_Mscolab:
             down = mock.patch.object(mf, "mscolab_get", return_value=reply)
         with down:
             self.window.mscolab.reload_operations()
-            self._process_queued(qtbot)
+            self._wait_for_the_docks(qtbot)
             assert third in self._dock_operations(topview)
             self._check(dock.operations, third)
             assert not self._dock_operations(topview)[third].checked
@@ -1179,7 +1182,7 @@ class Test_Mscolab:
             self._activate_operation_at_index(self._main_list_index(second))
             assert dock.operations.active == second
             self._activate_flight_track_at_index(0)
-            self._process_queued(qtbot)
+            self._wait_for_the_docks(qtbot)
             assert dock.operations.active is None
             assert dock.flight_tracks.active is self.window.active_flight_track
             assert not self._dock_operations(topview)[second].checked
@@ -1213,17 +1216,17 @@ class Test_Mscolab:
         with mock.patch.object(mf.OperationList, "request_wps_from_server", autospec=True,
                                side_effect=fails_for_third):
             self.window.mscolab.reload_operations()
-            self._process_queued(qtbot)
+            self._wait_for_the_docks(qtbot)
             assert list(self._dock_operations(topview)) == [europe, third]
             self._check(dock.operations, third)
             assert requested.count(third) == 1
             assert not self._dock_operations(topview)[third].checked
             # changes of the main list and activations
             self.window.create_new_flight_track()
-            self._process_queued(qtbot)
+            self._wait_for_the_docks(qtbot)
             self._activate_operation_at_index(self._main_list_index(europe))
             self.window.mscolab.reload_operations()
-            self._process_queued(qtbot)
+            self._wait_for_the_docks(qtbot)
             assert requested.count(third) == 1
             self._activate_operation_at_index(self._main_list_index(third))
             assert dock.operations.active == third
@@ -1241,17 +1244,18 @@ class Test_Mscolab:
         for row in self._dock_operations(topview).values():
             assert row.checkable and not row.bold
 
-    @pytest.mark.parametrize("then", ["loaded", "logout"])
+    @pytest.mark.parametrize("then", ["loaded", "activated", "logout"])
     def test_multiple_flightpath_dock_message_that_it_could_not_load(self, qtbot, then):
         """
         The dock's message that it couldn't load an operation stayed as long as the hint of the status line stayed
-        the same: also after the operation loaded and after a logout (#3351 review)
+        the same: also after the operation loaded and after a logout (#3351 review). It stayed after the main window
+        activated the operation, which the top view draws, not the dock (#3351 review).
         """
         topview = self._login_with_multiple_flightpath_topview(qtbot)
         dock = topview.docks[5].widget()
         self._add_operation_for_user("third")
         self.window.mscolab.reload_operations()
-        self._process_queued(qtbot)
+        self._wait_for_the_docks(qtbot)
         third = self.window.mscolab.get_op_id("third")
         message = "Status: Could not load the waypoints of third."
         with mock.patch.object(mf.OperationList, "request_wps_from_server", return_value=None):
@@ -1260,16 +1264,23 @@ class Test_Mscolab:
         if then == "loaded":
             self._check(dock.operations, third)
             assert third in dock.operations.patches
+        elif then == "activated":
+            self._activate_operation_at_index(self._main_list_index(third))
+            assert dock.operations.active == third
         else:
             self.window.mscolab.logout()
-            self._process_queued(qtbot)
+            self._wait_for_the_docks(qtbot)
         assert dock.labelStatus.text() != message
 
-    def _activate(self, list_widget, index, activation):
+    def _activate(self, qtbot, list_widget, index, activation):
         if activation == "enter":
             self.window.activateWindow()
             list_widget.setCurrentRow(index)
-            QtTest.QTest.keyClick(list_widget, QtCore.Qt.Key_Return)
+            # on macOS Return edits an item, Command+O activates it
+            key, modifier = ((QtCore.Qt.Key_O, QtCore.Qt.ControlModifier) if sys.platform == "darwin"
+                             else (QtCore.Qt.Key_Return, QtCore.Qt.NoModifier))
+            with qtbot.waitSignal(list_widget.itemActivated, timeout=1000):
+                QtTest.QTest.keyClick(list_widget, key, modifier)
         elif list_widget is self.window.listOperationsMSC:
             self._activate_operation_at_index(index)
         else:
@@ -1285,7 +1296,7 @@ class Test_Mscolab:
         dock = topview.docks[5].widget()
         old_op_id = dock.operations.active
         assert old_op_id is not None
-        self._activate(self.window.listFlightTracks, 0, activation)
+        self._activate(qtbot, self.window.listFlightTracks, 0, activation)
         assert self.window.local_active
         assert topview.active_op_id is None
         assert dock.operations.active is None
@@ -1304,7 +1315,7 @@ class Test_Mscolab:
         dock = self._open_multiple_flightpath_topview(qtbot).docks[5].widget()
         local = dock.flight_tracks.active
         assert local is not None
-        self._activate(self.window.listOperationsMSC, 0, activation)
+        self._activate(qtbot, self.window.listOperationsMSC, 0, activation)
         assert dock.operations.active == self.window.mscolab.active_op_id
         assert dock.flight_tracks.active is None
         rows = self._dock_rows(dock.flight_tracks)
@@ -1362,11 +1373,11 @@ class Test_Mscolab:
         assert style["linewidth"] == 4.0 and style["colour"] == QtGui.QColor("red").getRgbF()
         self.window.filterCategoryCb.setCurrentText("default")
         qtbot.wait_until(lambda: second not in self._dock_operations(topview))
-        self._process_queued(qtbot)
+        self._wait_for_the_docks(qtbot)
         assert second not in dock.operations.patches
         self.window.filterCategoryCb.setCurrentText("*ANY*")
         qtbot.wait_until(lambda: second in self._dock_operations(topview))
-        self._process_queued(qtbot)
+        self._wait_for_the_docks(qtbot)
         row = self._dock_operations(topview)[second]
         assert row.checked and row.colour == QtGui.QColor("red")
         assert dataclasses.asdict(dock.operations.style(second)) == style
@@ -1395,7 +1406,7 @@ class Test_Mscolab:
             self._create_operation_unchecked("new", "description", category="default")
             new = self.window.mscolab.get_op_id("new")
             qtbot.wait_until(lambda: new in self._dock_operations(topview))
-            self._process_queued(qtbot)
+            self._wait_for_the_docks(qtbot)
         assert second not in names
         assert second not in self._dock_operations(topview)
 
@@ -1410,10 +1421,10 @@ class Test_Mscolab:
         with mock.patch.object(mf.OperationList, "refresh", autospec=True,
                                side_effect=mf.OperationList.refresh) as refresh:
             topview = self._login_with_multiple_flightpath_topview(qtbot)
-            self._process_queued(qtbot)
+            self._wait_for_the_docks(qtbot)
             refresh.reset_mock()
             self.window.mscolab.reload_operations()
-            self._process_queued(qtbot)
+            self._wait_for_the_docks(qtbot)
         assert refresh.call_count == 1
         assert len(self._dock_operations(topview)) == 3
 
@@ -1429,7 +1440,7 @@ class Test_Mscolab:
         self.window.filterCategoryCb.setCurrentText("other")
         msc_list = self.window.listOperationsMSC
         qtbot.wait_until(lambda: all(msc_list.item(i).op_id != europe for i in range(msc_list.count())))
-        self._process_queued(qtbot)
+        self._wait_for_the_docks(qtbot)
         assert self.window.mscolab.active_op_id == europe
         assert dock.operations.active == europe
         assert europe not in self._dock_operations(topview)
@@ -1447,7 +1458,7 @@ class Test_Mscolab:
         dock = self._open_multiple_flightpath_topview(qtbot).docks[5].widget()
         local = self.window.active_flight_track
         local.insertRows(0, rows=1, waypoints=[Waypoint(10, 10, 0)])
-        self._activate(self.window.listOperationsMSC, 0, activation)
+        self._activate(qtbot, self.window.listOperationsMSC, 0, activation)
         assert dock.flight_tracks.patches[local].waypoints == mf.lat_lon(local)
         assert (10, 10) in dock.flight_tracks.patches[local].waypoints
 
@@ -1462,7 +1473,7 @@ class Test_Mscolab:
         op_id = dock.operations.active
         current = WaypointsTableModel(waypoints=[Waypoint(0, 0, 0), Waypoint(10, 10, 0), Waypoint(20, 20, 0)])
         with mock.patch.object(mf.OperationList, "load_wps_from_server", return_value=current):
-            self._activate(self.window.listFlightTracks, 0, activation)
+            self._activate(qtbot, self.window.listFlightTracks, 0, activation)
         assert dock.operations.patches[op_id].waypoints == [(0, 0), (10, 10), (20, 20)]
 
     def test_multiple_flightpath_dock_legend_follows_the_colour_of_the_active_operation(self, qtbot):

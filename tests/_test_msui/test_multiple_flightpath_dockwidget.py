@@ -364,8 +364,7 @@ def test_a_flight_track_closed_before_the_dock_listed_it(main_window, qtbot, clo
     tracks = multiple_flightpath_widget.flight_tracks
     qtbot.wait_until(lambda: dock_keys(multiple_flightpath_widget) == main_flight_tracks(main_window))
     # the dock looks at the main list once it changed, with a timer of 0 ms
-    with qtbot.waitCallback() as callback:
-        QtCore.QTimer.singleShot(0, callback)
+    qtbot.wait_until(lambda: not tracks.refresh_pending())
     main = main_flight_tracks(main_window)
     assert set(tracks.styles) <= set(main)
     assert set(tracks.checked) <= set(main)
