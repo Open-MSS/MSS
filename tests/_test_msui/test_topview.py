@@ -210,6 +210,24 @@ class Test_MSSTopViewWindow:
     def test_open_kml(self):
         self.window.cbTools.currentIndexChanged.emit(4)
 
+    @mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=("", False))
+    def test_open_airdata(self, gettext):
+        """ all countries are offered for airspaces, and the openAIP API key can be set in the dock (#3413) """
+        with mock.patch("mslib.msui.utils.airdata.requests.get") as get:
+            self.window.cbTools.currentIndexChanged.emit(tv.AIRDATA + 1)
+        get.assert_not_called()
+        airdata_dock = self.window.docks[tv.AIRDATA].widget()
+        countries = [airdata_dock.cbAirspaces.itemText(i) for i in range(airdata_dock.cbAirspaces.count())]
+        assert len(countries) > 200
+        assert "Germany de" in countries
+        assert countries == sorted(countries)
+        # where to get the key, as a link that opens in the browser
+        assert airdata_dock.lbOpenAIPKeyHint.openExternalLinks()
+        assert '<a href="https://www.openaip.net">' in airdata_dock.lbOpenAIPKeyHint.text()
+        QtTest.QTest.mouseClick(airdata_dock.btOpenAIPKey, QtCore.Qt.LeftButton)
+        gettext.assert_called_once()
+        assert gettext.call_args[0][1] == "openAIP API key"
+
     def test_copy_figure_to_clipboard(self):
         QtWidgets.QApplication.clipboard().clear()
         self.window.mpl.navbar._actions['copy_figure'].trigger()
