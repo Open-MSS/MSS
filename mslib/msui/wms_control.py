@@ -683,6 +683,16 @@ class WMSControlWidget(QtWidgets.QWidget, ui.Ui_WMSDockWidget):
         if self.multilayers.cbWMS_URL.count() > 0:
             self.multilayers.cbWMS_URL.setCurrentIndex(0)
 
+    def find_layer(self, url, layer_name):
+        """
+        Returns the layer of the loaded server url with exactly this name, or None. The name is that of the
+        server's layer object: the text of the layer item is "<title> | <name>", and a title can contain " | ".
+        """
+        # layers[url] also holds the "header" item and the "wms" object besides the layers
+        return next((item for key, item in self.multilayers.layers.get(url, {}).items()
+                     if key not in ("header", "wms") and getattr(item.layerobj, "name", None) == layer_name),
+                    None)
+
     def row_is_selected(self, url, layer, styles, level, view_name):
         if url not in self.multilayers.layers:
             self.layer_name = layer
@@ -705,11 +715,7 @@ class WMSControlWidget(QtWidgets.QWidget, ui.Ui_WMSDockWidget):
             # screen in pixels. The image will be retrieved in this size.
             width, height = self.view.get_plot_size_in_px()
 
-            # the layer of the requested server with exactly this name; layers[url] also holds the
-            # "header" item and the "wms" object besides the layers
-            self.current_sel_layer = next(
-                (item for key, item in self.multilayers.layers[url].items()
-                 if key not in ("header", "wms") and item.get_layer() == layer), None)
+            self.current_sel_layer = self.find_layer(url, layer)
             if self.current_sel_layer is None:
                 logging.warning("layer %s is not offered by %s", layer, url)
                 return
@@ -1144,25 +1150,15 @@ class WMSControlWidget(QtWidgets.QWidget, ui.Ui_WMSDockWidget):
         logging.debug("enabling checkboxes in map-options if any")
         self.signal_enable_cbs.emit()
 
-    def select_layer_and_style(self, layer_list, layer_name, style_name):
-        if layer_list is None or layer_name is None:
+    def select_layer_and_style(self, wms_url, layer_name, style_name):
+        """
+        Selects the layer of the server wms_url with exactly this name, and the style, e.g. for an autoplot row
+        """
+        if layer_name is None:
             return
-        self.current_sel_layer = None
-
-        for index in range(layer_list.topLevelItemCount()):
-            top_item = layer_list.topLevelItem(index)
-
-            # Iterate over the children of the top-level item
-            for i in range(top_item.childCount()):
-                child_item = top_item.child(i)
-
-                for column in range(child_item.columnCount()):
-
-                    if child_item.text(column).endswith(layer_name):
-                        self.current_sel_layer = child_item
-
-        if not self.current_sel_layer:
-            print(f"Layer '{layer_name}' not found.")
+        self.current_sel_layer = self.find_layer(wms_url, layer_name)
+        if self.current_sel_layer is None:
+            logging.warning("layer %s is not offered by %s", layer_name, wms_url)
             return
 
         # Simulate clicking the layer
@@ -1285,8 +1281,7 @@ class WMSControlWidget(QtWidgets.QWidget, ui.Ui_WMSDockWidget):
         # logic to disable fill continents, fill oceans on connection to
         self.signal_disable_cbs.emit()
         if level:
-            self.select_layer_and_style(layer_list=self.multilayers.listLayers,
-                                        layer_name=self.layer_name, style_name=self.style_name)
+            self.select_layer_and_style(wms_url=wms.url, layer_name=self.layer_name, style_name=self.style_name)
             self.populate_ui(update_level=level)
 
     def view_capabilities(self):
