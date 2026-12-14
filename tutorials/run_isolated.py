@@ -203,7 +203,13 @@ def run_isolated(module="tutorials.tutorial_waypoints", desktop_name="MSSTutoria
         job = _create_kill_on_close_job()
         hprocess, hthread, pid, _tid = win32process.CreateProcess(
             None, cmd, None, None, False, win32process.CREATE_SUSPENDED, None, repo_root, si)
-        win32job.AssignProcessToJobObject(job, hprocess)
+        try:
+            win32job.AssignProcessToJobObject(job, hprocess)
+        except pywintypes.error:
+            # Not in the job, so terminating the job below would miss it: stop the
+            # (still suspended) process here before the error propagates.
+            _terminate(hprocess, 1)
+            raise
         win32process.ResumeThread(hthread)
         print(f"Running {module} on isolated desktop {desktop_name!r} "
               f"(pid {pid}); original desktop will be restored after.")

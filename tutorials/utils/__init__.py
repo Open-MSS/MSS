@@ -137,7 +137,7 @@ def initial_ops():
 
 
 def call_recorder(x_start=0, y_start=0, x_width=int(pag.size()[0]), y_width=int(pag.size()[1]), duration=120,
-                  freeze_timeout=60, name=None):
+                  freeze_timeout=60, name=None, automation_ok=None):
     """
     Starts a call recording of the specified area on the screen.
 
@@ -149,9 +149,11 @@ def call_recorder(x_start=0, y_start=0, x_width=int(pag.size()[0]), y_width=int(
     :param freeze_timeout: (optional) Stop the recording if the screen does not change for this many
         seconds (the tutorial is stuck). 0 disables the watchdog. Defaults to 60 seconds.
     :param name: (optional) Tutorial name; a recording that finishes cleanly is renamed to <name>_<datetime>.
+    :param automation_ok: (optional) multiprocessing.Event set when the automation completed without
+        an error; without window detection (Linux/macOS) only then is a recording complete.
     """
     rec = sr.ScreenRecorder(x_start, y_start, x_width, y_width, name=name)
-    rec.capture(duration=duration, freeze_timeout=freeze_timeout)
+    rec.capture(duration=duration, freeze_timeout=freeze_timeout, automation_ok=automation_ok)
     rec.stop_capture()
 
 
@@ -171,6 +173,32 @@ def call_msui():
                                   msui.mainwindow.activateWindow()))
 
 
+def _private_tutorial_dir(name):
+    """
+    Return a private, user-owned directory for a demo server's generated settings and data.
+
+    The servers import the Python settings module generated there, so the directory
+    must not be one another user could create first. On Windows the temp directory
+    is per user. On Linux/macOS /tmp is shared, so use ~/.cache/mss_tutorials and
+    refuse a directory that is a symlink or owned by someone else.
+    """
+    import stat
+    import tempfile
+    if sys.platform == "win32":
+        base = tempfile.gettempdir()
+    else:
+        base = os.path.join(os.path.expanduser("~"), ".cache", "mss_tutorials")
+    path = os.path.join(base, name)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    if sys.platform != "win32":
+        st = os.lstat(path)
+        if stat.S_ISLNK(st.st_mode) or st.st_uid != os.getuid():
+            raise RuntimeError(f"{path} is not a directory of the current user; remove it and retry.")
+        if st.st_mode & 0o077:
+            os.chmod(path, 0o700)
+    return path
+
+
 def call_mscolab():
     # The MSColab server refuses to start without a SECRET_KEY of its own (no
     # default -- it signs the login tokens). Provide one via MSCOLAB_SECRET_KEY
@@ -186,8 +214,7 @@ def call_mscolab():
     # are set explicitly; changing DATA_DIR alone would not recompute them.
     import stat
     import shutil as _shutil
-    import tempfile
-    mscdir = os.path.join(tempfile.gettempdir(), "mscolab_tutorials")
+    mscdir = _private_tutorial_dir("mscolab_tutorials")
     colabdata = os.path.join(mscdir, "colabdata")
 
     # The DB seed resets the colabdata directory, which holds git repositories
@@ -279,13 +306,12 @@ def call_mswms():
     mslib/mswms/seed.py). The live public server serves current data, so the
     tutorials must use this local demo server to match.
     """
-    import tempfile
     from pathlib import Path
     from mslib.mswms.seed import DataFiles
-    # A tutorial-owned directory, so neither a user's own ~/mss/mswms_settings.py
-    # (which create_server_config would keep, and which may lack the demo layers)
-    # is used nor their server configuration is touched.
-    mss_dir = Path(tempfile.gettempdir()) / "mswms_tutorials"
+    # A private, tutorial-owned directory, so neither a user's own
+    # ~/mss/mswms_settings.py (which create_server_config would keep, and which may
+    # lack the demo layers) nor a settings file planted by someone else is used.
+    mss_dir = Path(_private_tutorial_dir("mswms_tutorials"))
     test_data = mss_dir / "testdata"
     test_data.mkdir(parents=True, exist_ok=True)
     examples = DataFiles(mswms_data_dir=test_data, mswms_server_config_dir=mss_dir)
@@ -482,6 +508,12 @@ def close_window(confirm=True, sleep=1):
         pag.press(ENTER)
 
 
+def _run_automation(target, automation_ok):
+    """Run the tutorial automation and flag its successful completion."""
+    target()
+    automation_ok.set()
+
+
 def start(target=None, duration=120, dry_run=False, mscolab=False, mswms=False, freeze_timeout=60):
     """
     Starts the automation process.
@@ -520,12 +552,8 @@ def start(target=None, duration=120, dry_run=False, mscolab=False, mswms=False, 
     tutorial_name = module_base[len("tutorial_"):] if module_base.startswith("tutorial_") else module_base
     tutorial_name = tutorial_name or None
     p1 = multiprocessing.Process(target=call_msui)
-    p2 = multiprocessing.Process(target=target)
-    if not dry_run:
-        p3 = multiprocessing.Process(target=call_recorder,
-                                     kwargs={"duration": duration, "freeze_timeout": freeze_timeout,
-                                             "name": tutorial_name})
-        p3.start()
+    automation_ok = multiprocessing.Event()
+    p2 = multiprocessing.Process(target=_run_automation, args=(target, automation_ok))
     if mscolab is True:
         print("Start and Seed MSColab server")
         p4 = multiprocessing.Process(target=call_mscolab, daemon=True)
@@ -543,6 +571,14 @@ def start(target=None, duration=120, dry_run=False, mscolab=False, mswms=False, 
         # run generates the demo data before the server starts, which takes a few
         # minutes; later runs reuse it and the server is up within seconds.
         _wait_for_wms_server(timeout=600)
+
+    # Start the recorder only now that the servers are up: waiting for them must not
+    # use up its startup deadline (it stops when the GUI does not appear in time).
+    if not dry_run:
+        p3 = multiprocessing.Process(target=call_recorder,
+                                     kwargs={"duration": duration, "freeze_timeout": freeze_timeout,
+                                             "name": tutorial_name, "automation_ok": automation_ok})
+        p3.start()
 
     print("\nINFO : Starting Automation.....\n")
 

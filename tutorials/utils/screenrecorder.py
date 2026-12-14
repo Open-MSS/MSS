@@ -168,7 +168,7 @@ class ScreenRecorder:
 
         return fps
 
-    def capture(self, duration=120, freeze_timeout=60):
+    def capture(self, duration=120, freeze_timeout=60, automation_ok=None):
         """
         Captures the frames of the screen at the rate of fps frames/second and writes into the
         video writer object with the defined fourcc, codec and colour format.
@@ -179,6 +179,9 @@ class ScreenRecorder:
             (a watchdog for a stuck/crashed tutorial). Default 60; it must clear
             the longest legitimate idle/WMS-load stretch (views has ~15 s idle
             periods), while a real hang stays frozen indefinitely. Set 0 to off.
+        :param automation_ok: optional multiprocessing.Event, set when the automation
+            completed without an error. Without window detection (Linux/macOS) a
+            recording that reaches *duration* is complete only when it is set.
         """
         ini_time_for_now = datetime.datetime.now()
         future_date_after_120seconds = ini_time_for_now + datetime.timedelta(seconds=duration)
@@ -321,11 +324,12 @@ class ScreenRecorder:
                 # exit after duration of seconds anyway
                 if datetime.datetime.now() >= future_date_after_120seconds:
                     # Without window detection (Linux/macOS) reaching the duration is the
-                    # normal end of a recording, so it counts as complete and gets the
-                    # tutorial name. On Windows the GUI closing marks the clean finish; a
-                    # run that hits the cap there is incomplete and keeps REC_ (as does a
-                    # run stopped by the freeze watchdog on any platform).
-                    if not win_detect:
+                    # normal end of a recording; it is complete (and gets the tutorial
+                    # name) only when the automation also finished without an error. On
+                    # Windows the GUI closing marks the clean finish; a run that hits the
+                    # cap there is incomplete and keeps REC_ (as does a run stopped by the
+                    # freeze watchdog on any platform).
+                    if not win_detect and automation_ok is not None and automation_ok.is_set():
                         self.finished_cleanly = True
                     break
 
