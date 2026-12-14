@@ -78,6 +78,10 @@ class Test_MSSLinearViewWindow:
         self.window.layer_val_changed("https://example.org/wms: Temperature | t")
         assert self.window.currurl == "https://example.org/wms"
         assert self.window.currlayer == "t"
+        # a title can contain " | " too, the name is after the last one
+        self.window.layer_val_changed("http://localhost:8081/: Wind | Speed | wind")
+        assert self.window.currurl == "http://localhost:8081/"
+        assert self.window.currlayer == "wind"
 
     def test_copy_figure_to_clipboard(self):
         QtWidgets.QApplication.clipboard().clear()

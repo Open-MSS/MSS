@@ -389,12 +389,13 @@ class MSUIMplViewWindow(MSUIViewWindow):
         Keep the server URL and the name of the WMS layer selected in the WMS docking widget, for autoplot.
 
         The layer reads as "<server URL>: <title> | <name>"; the URL itself can contain colons
-        (http://localhost:8081/), so it ends at the first ": ", not at the second colon.
+        (http://localhost:8081/), so it ends at the first ": ", not at the second colon, and the title
+        can contain " | ", so the name starts after the last one.
         """
         self.currlayerobj = strr
         layerstring = str(strr)
         self.currurl = layerstring.split(": ", 1)[0].strip()
-        self.currlayer = layerstring.split('|')[1].strip() if '|' in layerstring else None
+        self.currlayer = layerstring.rsplit(" | ", 1)[1].strip() if " | " in layerstring else None
 
     def setFlightTrackModel(self, model):
         """

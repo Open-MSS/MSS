@@ -705,18 +705,14 @@ class WMSControlWidget(QtWidgets.QWidget, ui.Ui_WMSDockWidget):
             # screen in pixels. The image will be retrieved in this size.
             width, height = self.view.get_plot_size_in_px()
 
-            for index in range(self.multilayers.listLayers.topLevelItemCount()):
-                top_item = self.multilayers.listLayers.topLevelItem(index)
-                # Iterate over the children of the top-level item
-                for i in range(top_item.childCount()):
-                    child_item = top_item.child(i)
-
-                    # Process both columns of the child item
-
-                    for column in range(child_item.columnCount()):
-
-                        if child_item.text(column).endswith(layer):
-                            self.current_sel_layer = child_item
+            # the layer of the requested server with exactly this name; layers[url] also holds the
+            # "header" item and the "wms" object besides the layers
+            self.current_sel_layer = next(
+                (item for key, item in self.multilayers.layers[url].items()
+                 if key not in ("header", "wms") and item.get_layer() == layer), None)
+            if self.current_sel_layer is None:
+                logging.warning("layer %s is not offered by %s", layer, url)
+                return
 
             self.multilayers.threads += 1
 

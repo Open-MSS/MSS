@@ -440,6 +440,22 @@ class Test_HSecWMSControlWidget(WMSControlWidgetSetup):
             assert self.window.receivers(self.window.fetch) == 1
             assert self.window.receivers(self.window.prefetch) == 1
 
+    def test_autoplot_row_selection_exact_layer(self, qtbot):
+        """
+        A row of the autoplot dock selects the layer of its server with exactly its name. A name that only ends
+        like the name of a layer selects nothing and leaves the dock usable; before, it selected that layer.
+        """
+        self.query_server(qtbot, self.url)
+        url = list(self.window.multilayers.layers)[0]
+        layer = self.window.multilayers.listLayers.topLevelItem(0).child(0).get_layer()
+        with qtbot.wait_signal(self.window.image_displayed, timeout=WMS_REQUEST_TIMEOUT_MS):
+            self.window.row_is_selected(url, layer, "", "", "top")
+        assert self.window.current_sel_layer.get_layer() == layer
+        assert self.window.current_sel_layer.wms_name == url
+        self.window.row_is_selected(url, layer[1:], "", "", "top")
+        assert self.window.current_sel_layer is None
+        assert self.window.multilayers.threads == 0
+
     def test_server_getmap_cached(self, qtbot):
         """
         assert that a getmap call to a WMS server displays an image
