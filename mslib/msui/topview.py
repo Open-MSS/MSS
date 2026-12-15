@@ -473,14 +473,6 @@ class MSUITopViewWindow(MSUIMplViewWindow, ui.Ui_TopViewWindow):
         self.vtime_vals.emit(vtimes_list)
 
     @QtCore.pyqtSlot()
-    def layer_val_changed(self, strr):
-        self.currlayerobj = strr
-        layerstring = str(strr)
-        second_colon_index = layerstring.find(':', layerstring.find(':') + 1)
-        self.currurl = layerstring[:second_colon_index].strip() if second_colon_index != -1 else layerstring.strip()
-        self.currlayer = layerstring.split('|')[1].strip() if '|' in layerstring else None
-
-    @QtCore.pyqtSlot()
     def level_val_changed(self, strr):
         self.currlevel = strr.split(' ')[0]
 

@@ -182,14 +182,6 @@ class MSUILinearViewWindow(MSUIMplViewWindow, ui.Ui_LinearWindow):
         self.currurl = strr
 
     @QtCore.pyqtSlot()
-    def layer_val_changed(self, strr):
-        self.currlayerobj = strr
-        layerstring = str(strr)
-        second_colon_index = layerstring.find(':', layerstring.find(':') + 1)
-        self.currurl = layerstring[:second_colon_index].strip() if second_colon_index != -1 else layerstring.strip()
-        self.currlayer = layerstring.split('|')[1].strip() if '|' in layerstring else None
-
-    @QtCore.pyqtSlot()
     def level_val_changed(self, strr):
         self.currlevel = strr
 
