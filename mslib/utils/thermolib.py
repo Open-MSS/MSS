@@ -48,7 +48,7 @@ def rel_hum(p, t, q):
     # (https://www.ecmwf.int/sites/default/files/elibrary/2016/17117-part-iv-physical-processes.pdf#subsection.7.4.2)
 
     p, t, q = [np.asarray(_x) for _x in (p, t, q)]
-    e = q * p / (0.621981) / (1. + q * (0.621981 - 1))
+    e = q * p / (0.621981) / (1. + q * (1. / 0.621981 - 1))
 
     # saturation pressure magnus formular
     # over water

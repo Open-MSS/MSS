@@ -110,6 +110,25 @@ def test_eqpt_approx_without_water_vapour():
     assert eqpt[1] == pytest.approx(expected.to("K").m)
 
 
+@pytest.mark.parametrize("p, t", [
+    (30000., 230.),
+    (30000., 250.16),
+    (50000., 260.),
+    (85000., 273.16),
+    (85000., 280.),
+    (101325., 290.),
+    (101325., 305.),
+])
+def test_rel_hum_at_saturation(p, t):
+    # #3416: saturated air (IFS Cy43r1 Part IV, eqs. 7.4 and 7.92-7.94) must give 100 %
+    es_w = 611.21 * np.exp(17.502 * (t - 273.16) / (t - 32.19))
+    es_i = 611.21 * np.exp(22.587 * (t - 273.16) / (t + 0.7))
+    alpha = np.clip((t - 250.16) / (273.16 - 250.16), 0, 1) ** 2
+    es = alpha * es_w + (1 - alpha) * es_i
+    q = 0.621981 * es / (p - (1 - 0.621981) * es)
+    assert thermolib.rel_hum(p, t, q) == pytest.approx(100)
+
+
 class TestConverter:
     def test_convert_pressure_to_vertical_axis_measure(self):
         assert thermolib.convert_pressure_to_vertical_axis_measure('pressure', 10000) == 100
