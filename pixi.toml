@@ -122,7 +122,6 @@ pyproj = "*"
 requests = ">=2.33.0"
 fastkml = ">=1.1.0,<2"
 gpxpy = ">=1.4.2"
-humanfriendly = ">=10.0,<11"
 keyring = "*"
 lxml = ">=6.1.0"
 # not the matplotlib metapackage: depending on the build it pulls in another Qt binding (pyside6) besides pyqt
