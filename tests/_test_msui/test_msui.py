@@ -365,6 +365,28 @@ class Test_FlightTracksOfAutoplot:
         dock.autoplotTreeWidget.setCurrentItem(dock.autoplotTreeWidget.topLevelItem(0))
         assert self.window.active_flight_track.get_filename() == str(self.ftml)
 
+    def test_removing_a_row_changes_no_flight_track(self):
+        """
+        Removing a row selects another one for a moment: that one neither activates its flight
+        track nor opens its file.
+        """
+        dock = self.open_autoplot("actionTopView", "topview")
+        self.load_configuration(dock, [["flight1", "07 Europe (cyl)", "", "example.ftml", "", ""],
+                                       ["other", "00 global (cyl)", "", "sub/other.ftml", "", ""]])
+        dock.autoplotTreeWidget.setCurrentItem(dock.autoplotTreeWidget.topLevelItem(0))
+        assert self.window.active_flight_track.get_filename() == str(self.ftml)
+        self.window.activate_flight_track(self.window.listFlightTracks.item(0))
+        # other.ftml is closed
+        self.window.listFlightTracks.takeItem(2)
+        assert self.files() == [None, str(self.ftml)]
+        dock.RemoveFromAutoplotButton.click()
+        assert self.window.active_flight_track is self.unsaved
+        assert self.files() == [None, str(self.ftml)]
+        assert [row[0] for row in self.window.config_for_gui["automated_plotting_flights"]] == ["other"]
+        assert dock.autoplotTreeWidget.topLevelItemCount() == 1
+        assert not dock.autoplotTreeWidget.selectedItems()
+        assert not dock.UploadAutoplotButton.isVisible()
+
     def test_incomplete_rows(self):
         """A row without a file changes no flight track, one with a name only finds it by its name."""
         dock = self.open_autoplot("actionTopView", "topview")

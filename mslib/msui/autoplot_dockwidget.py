@@ -636,7 +636,10 @@ class AutoplotDockWidget(QWidget, Ui_AutoplotDockWidget):
         if selected_item:
             index = treewidget.indexOfTopLevelItem(selected_item)
             if index != -1:
-                treewidget.takeTopLevelItem(index)
+                # taking the row selects another one for a moment: selecting it would
+                # activate its flight track or operation and open its file
+                with QtCore.QSignalBlocker(treewidget):
+                    treewidget.takeTopLevelItem(index)
                 if treewidget.objectName() == "autoplotTreeWidget":
                     config_settings["automated_plotting_flights"].pop(index)
                 if treewidget.objectName() == "autoplotSecsTreeWidget":
@@ -651,6 +654,8 @@ class AutoplotDockWidget(QWidget, Ui_AutoplotDockWidget):
                 if parent:
                     parent.takeChild(parent.indexOfChild(selected_item))
         parent.refresh_signal_emit.emit()
+        self.on_item_selection_changed()
+        self.on_item_selection_changed_secs()
         self.resize_treewidgets()
         self.stime = ""
         self.etime = ""
