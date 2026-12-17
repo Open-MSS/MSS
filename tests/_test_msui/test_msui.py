@@ -303,6 +303,17 @@ class Test_FlightTracksOfAutoplot:
         assert self.files() == [None, str(self.ftml), str(self.other)]
         assert self.window.active_flight_track is self.unsaved
 
+    def test_comments_which_are_no_text_between_two_flight_tracks(self):
+        """Comments msui can't read, an element instead of text, give one message, the others are opened."""
+        element = self.tmp_path / "element.ftml"
+        element.write_text(self.ftml.read_text().replace("<Comments>", "<Comments><b/>", 1))
+        assert "<Comments><b/>" in element.read_text()
+        with mock.patch("PyQt5.QtWidgets.QMessageBox.critical") as critical:
+            self.window.open_flight_tracks([str(self.ftml), str(element), str(self.other)])
+        critical.assert_called_once()
+        assert self.files() == [None, str(self.ftml), str(self.other)]
+        assert self.window.active_flight_track is self.unsaved
+
     def test_row_of_a_file(self):
         self.window.update_treewidget_op_fl("flight", str(self.ftml))
         assert self.files() == [None, str(self.ftml)]
