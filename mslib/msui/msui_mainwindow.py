@@ -723,7 +723,9 @@ class MSUIMainWindow(QtWidgets.QMainWindow, ui.Ui_MSUIMainWindow):
         the flight track stored there is activated, opened first when it isn't open.
         A flight track which was never saved has no file yet, its row names
         "<name>.ftml" only, without a directory: that one is found by its name, the
-        current directory may hold another file of that name.
+        current directory may hold another file of that name. Loading a configuration
+        resolves that name against the directory of the configuration, where no such
+        file is: a file which isn't there and isn't open is looked up by its name too.
         """
         if op_fl == "operation":
             for index in range(self.listOperationsMSC.count()):
@@ -732,17 +734,25 @@ class MSUIMainWindow(QtWidgets.QMainWindow, ui.Ui_MSUIMainWindow):
                     item = self.listOperationsMSC.item(index)
                     self.mscolab.set_active_op_id(item)
                     break
-        elif Path(flight).expanduser().is_absolute():
+        elif Path(flight).expanduser().is_absolute() and (
+                Path(flight).expanduser().is_file() or self.find_flight_track(flight) is not None):
             self.open_or_activate_flight_track(flight)
         else:
-            name = Path(flight).name
-            if name.endswith(".ftml"):
-                name = name[:-len(".ftml")]
-            for index in range(self.listFlightTracks.count()):
-                item = self.listFlightTracks.item(index)
-                if name == item.text():
-                    self.activate_flight_track(item)
-                    break
+            self.activate_flight_track_by_name(flight)
+
+    def activate_flight_track_by_name(self, flight):
+        """
+        Activate the open flight track named as the file name of <flight>, without
+        its suffix ".ftml": the row of a flight track which was never saved.
+        """
+        name = Path(flight).name
+        if name.endswith(".ftml"):
+            name = name[:-len(".ftml")]
+        for index in range(self.listFlightTracks.count()):
+            item = self.listFlightTracks.item(index)
+            if name == item.text():
+                self.activate_flight_track(item)
+                break
 
     def add_import_plugins(self, picker_default):
         plugins = config_loader(dataset="import_plugins")

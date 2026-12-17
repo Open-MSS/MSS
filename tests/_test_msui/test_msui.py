@@ -365,6 +365,32 @@ class Test_FlightTracksOfAutoplot:
         dock.autoplotTreeWidget.setCurrentItem(dock.autoplotTreeWidget.topLevelItem(0))
         assert self.window.active_flight_track.get_filename() == str(self.ftml)
 
+    def test_row_of_a_flight_track_which_was_never_saved_after_saving_and_loading(self):
+        """
+        Loading the configuration resolves "<name>.ftml" of a flight track which was never saved
+        against the directory of the configuration, no file is there: the row still finds it by its name.
+        """
+        dock = self.open_autoplot("actionTopView", "topview")
+        self.load_configuration(dock, [])
+        self.unsaved.name = "renamed"
+        self.window.listFlightTracks.item(0).setText("renamed")
+        dock.addToAutoplotButton.click()
+        saved = self.tmp_path / "saved.json"
+        with mock.patch("mslib.msui.autoplot_dockwidget.get_save_filename", return_value=str(saved)), \
+                mock.patch("mslib.msui.autoplot_dockwidget.QMessageBox.information"):
+            dock.update_config_file(self.window.config_for_gui)
+        assert json.loads(saved.read_text())["automated_plotting_flights"][0][3] == "renamed.ftml"
+        with mock.patch("mslib.msui.autoplot_dockwidget.QFileDialog.getOpenFileName",
+                        return_value=(str(saved), "")):
+            dock.configure_from_path(self.view, self.window.config_for_gui)
+        assert self.window.config_for_gui["automated_plotting_flights"][0][3] == str(self.tmp_path / "renamed.ftml")
+        self.window.open_or_activate_flight_track(self.ftml)
+        with mock.patch("PyQt5.QtWidgets.QMessageBox.critical") as critical:
+            dock.autoplotTreeWidget.setCurrentItem(dock.autoplotTreeWidget.topLevelItem(0))
+        critical.assert_not_called()
+        assert self.window.active_flight_track is self.unsaved
+        assert self.files() == [None, str(self.ftml)]
+
     def test_removing_a_row_changes_no_flight_track(self):
         """
         Removing a row selects another one for a moment: that one neither activates its flight
