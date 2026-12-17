@@ -758,8 +758,18 @@ class MSUIMainWindow(QtWidgets.QMainWindow, ui.Ui_MSUIMainWindow):
             for index in range(self.listFlightTracks.count()):
                 item = self.listFlightTracks.item(index)
                 if candidate == item.text():
-                    self.activate_flight_track(item)
+                    self.activate_flight_track_unless_active(item)
                     return
+
+    def activate_flight_track_unless_active(self, item):
+        """
+        Activate the flight track of <item>, unless it is the active one already.
+
+        A click on an autoplot row selects it and clicks it, both activate its flight
+        track; activating it again would only redraw the views.
+        """
+        if not (self.local_active and item.flighttrack_model is self.active_flight_track):
+            self.activate_flight_track(item)
 
     def add_import_plugins(self, picker_default):
         plugins = config_loader(dataset="import_plugins")
@@ -1096,7 +1106,7 @@ class MSUIMainWindow(QtWidgets.QMainWindow, ui.Ui_MSUIMainWindow):
                 return None
             item = self.listFlightTracks.item(count)
         if activate:
-            self.activate_flight_track(item)
+            self.activate_flight_track_unless_active(item)
         return item
 
     def open_flight_tracks(self, filenames):

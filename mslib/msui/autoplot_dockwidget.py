@@ -86,6 +86,8 @@ class AutoplotDockWidget(QWidget, Ui_AutoplotDockWidget):
         self.autoplotSecsTreeWidget.itemSelectionChanged.connect(self.autoplotSecsTreeWidget_selected_row)
         self.autoplotTreeWidget.itemSelectionChanged.connect(
             lambda: self.autoplotTreeWidget_selected_row(config_settings))
+        self.autoplotTreeWidget.itemClicked.connect(
+            lambda item, column: self.autoplotTreeWidget_clicked_row(item, config_settings))
 
         # Add to TreeWidget
         if self.view == "Top View":
@@ -269,19 +271,35 @@ class AutoplotDockWidget(QWidget, Ui_AutoplotDockWidget):
             return
         selected_items = self.autoplotTreeWidget.selectedItems()
         if selected_items:
-            index = self.autoplotTreeWidget.indexOfTopLevelItem(selected_items[0])
-            flight = selected_items[0].text(0)
-            # a configuration may hold incomplete rows, e.g. [], as flighttrack_entry() knows
-            row = config_settings["automated_plotting_flights"][index]
-            filepath = row[3] if len(row) > 3 else ""
             section = selected_items[0].text(1)
             vtime = selected_items[0].text(5)
-            if flight != "" and flight == filepath:
-                self.update_op_flight_treewidget.emit("operation", flight)
-            elif flight != "":
-                # a row without a file: its flight track is found by its name
-                self.update_op_flight_treewidget.emit("flight", filepath or flight)
+            self.activate_flight_of_row(selected_items[0], config_settings)
             self.autoplot_treewidget_item_selected.emit(section, vtime)
+
+    def autoplotTreeWidget_clicked_row(self, item, config_settings):
+        """
+        A click on the row which is selected already changes no selection: its flight
+        track can have been closed or another one activated since, the click
+        activates it again. A click on another row selects it too, the main window
+        leaves the flight track which is active already as it is.
+        """
+        if self.autoplotSecsTreeWidget.topLevelItemCount() == 0:
+            # the selection of the row has told the user
+            return
+        self.activate_flight_of_row(item, config_settings)
+
+    def activate_flight_of_row(self, item, config_settings):
+        """Activate the operation or flight track of the row <item>, opening its file."""
+        index = self.autoplotTreeWidget.indexOfTopLevelItem(item)
+        flight = item.text(0)
+        # a configuration may hold incomplete rows, e.g. [], as flighttrack_entry() knows
+        row = config_settings["automated_plotting_flights"][index]
+        filepath = row[3] if len(row) > 3 else ""
+        if flight != "" and flight == filepath:
+            self.update_op_flight_treewidget.emit("operation", flight)
+        elif flight != "":
+            # a row without a file: its flight track is found by its name
+            self.update_op_flight_treewidget.emit("flight", filepath or flight)
 
     def update_stime_etime(self, vtime_data):
         self.stimeComboBox.clear()

@@ -441,6 +441,34 @@ class Test_FlightTracksOfAutoplot:
         assert not dock.autoplotTreeWidget.selectedItems()
         assert not dock.UploadAutoplotButton.isVisible()
 
+    def click_row(self, dock, index):
+        tree = dock.autoplotTreeWidget
+        rect = tree.visualItemRect(tree.topLevelItem(index))
+        # the row is wider than the viewport, its center can be outside
+        pos = QtCore.QPoint(rect.left() + 5, rect.center().y())
+        self.qtbot.mouseClick(tree.viewport(), QtCore.Qt.LeftButton, pos=pos)
+
+    def test_click_on_the_selected_row_opens_its_closed_flight_track(self):
+        """
+        The row stays selected while its flight track is closed: clicking it again opens and activates
+        it, without a change of the selection. A click on a row activates its flight track once.
+        """
+        dock = self.open_autoplot("actionTopView", "topview")
+        self.load_configuration(dock, [["flight1", "07 Europe (cyl)", "", "example.ftml", "", ""]])
+        with mock.patch.object(self.window, "activate_flight_track",
+                               wraps=self.window.activate_flight_track) as activate:
+            self.click_row(dock, 0)
+        activate.assert_called_once()
+        assert self.window.active_flight_track.get_filename() == str(self.ftml)
+        # the active flight track can't be closed
+        self.window.activate_flight_track(self.window.listFlightTracks.item(0))
+        self.window.listFlightTracks.takeItem(1)
+        assert self.files() == [None]
+        assert dock.autoplotTreeWidget.selectedItems() == [dock.autoplotTreeWidget.topLevelItem(0)]
+        self.click_row(dock, 0)
+        assert self.window.active_flight_track.get_filename() == str(self.ftml)
+        assert self.files() == [None, str(self.ftml)]
+
     def test_incomplete_rows(self):
         """A row without a file changes no flight track, one with a name only finds it by its name."""
         dock = self.open_autoplot("actionTopView", "topview")
