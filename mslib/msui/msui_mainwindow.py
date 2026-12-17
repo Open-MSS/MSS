@@ -742,17 +742,24 @@ class MSUIMainWindow(QtWidgets.QMainWindow, ui.Ui_MSUIMainWindow):
 
     def activate_flight_track_by_name(self, flight):
         """
-        Activate the open flight track named as the file name of <flight>, without
-        its suffix ".ftml": the row of a flight track which was never saved.
+        Activate the open flight track named as the file name of <flight>: the row of
+        a flight track which was never saved.
+
+        The dockwidget names such a row "<name>.ftml", but a row can carry the name
+        itself, and a flight track can be named "example.ftml", e.g. one imported
+        from "example.ftml.csv". The name as it is matches first, the name without
+        its suffix ".ftml" only when no flight track has that name.
         """
         name = Path(flight).name
+        candidates = [name]
         if name.endswith(".ftml"):
-            name = name[:-len(".ftml")]
-        for index in range(self.listFlightTracks.count()):
-            item = self.listFlightTracks.item(index)
-            if name == item.text():
-                self.activate_flight_track(item)
-                break
+            candidates.append(name[:-len(".ftml")])
+        for candidate in candidates:
+            for index in range(self.listFlightTracks.count()):
+                item = self.listFlightTracks.item(index)
+                if candidate == item.text():
+                    self.activate_flight_track(item)
+                    return
 
     def add_import_plugins(self, picker_default):
         plugins = config_loader(dataset="import_plugins")

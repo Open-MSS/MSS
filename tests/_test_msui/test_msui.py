@@ -365,6 +365,34 @@ class Test_FlightTracksOfAutoplot:
         dock.autoplotTreeWidget.setCurrentItem(dock.autoplotTreeWidget.topLevelItem(0))
         assert self.window.active_flight_track.get_filename() == str(self.ftml)
 
+    def new_flight_track(self, name):
+        """A new flight track, never saved, named <name>."""
+        self.window.create_new_flight_track()
+        item = self.window.listFlightTracks.item(self.window.listFlightTracks.count() - 1)
+        item.flighttrack_model.name = name
+        item.setText(name)
+        return item.flighttrack_model
+
+    def test_row_names_a_flight_track_whose_name_ends_with_ftml(self):
+        """
+        A flight track can be named "example.ftml", e.g. imported from "example.ftml.csv": its name
+        matches first, "example.ftml" stands for the flight track "example" only when no flight track
+        has that name.
+        """
+        literal = self.new_flight_track("example.ftml")
+        plain = self.new_flight_track("example")
+        self.window.update_treewidget_op_fl("flight", "example.ftml")
+        assert self.window.active_flight_track is literal
+        self.window.update_treewidget_op_fl("flight", "example")
+        assert self.window.active_flight_track is plain
+        # the row of the flight track "example.ftml" which the dockwidget adds
+        self.window.update_treewidget_op_fl("flight", "example.ftml.ftml")
+        assert self.window.active_flight_track is literal
+        self.window.listFlightTracks.takeItem(1)
+        self.window.update_treewidget_op_fl("flight", "example.ftml")
+        assert self.window.active_flight_track is plain
+        assert self.files() == [None, None]
+
     def test_row_of_a_flight_track_which_was_never_saved_after_saving_and_loading(self):
         """
         Loading the configuration resolves "<name>.ftml" of a flight track which was never saved
