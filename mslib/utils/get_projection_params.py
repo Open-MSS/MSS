@@ -107,11 +107,11 @@ def get_projection_params(proj):
             proj_params = {"basemap": {"epsg": epsg}, "bbox": "meter(0,90)"}
         elif epsg in ("3395", "3857"):
             proj_params = {"basemap": {"epsg": epsg}, "bbox": "meter(0,0)"}
-        elif epsg in ("4839"):
+        elif epsg in ("4839",):
             proj_params = {"basemap": {"epsg": epsg}, "bbox": "meter(10.5,51)"}
-        elif epsg in ("31467"):
+        elif epsg in ("31467",):
             proj_params = {"basemap": {"epsg": epsg}, "bbox": "meter(-20.9631343,0.0037502)"}
-        elif epsg in ("31468"):
+        elif epsg in ("31468",):
             proj_params = {"basemap": {"epsg": epsg}, "bbox": "meter(-25.4097892,0.0037466)"}
         else:
             raise ValueError("EPSG code not supported by basemap module: '%s'", proj)

@@ -59,6 +59,15 @@ class TestProjections:
         with pytest.raises(ValueError):
             get_projection_params('crs:83')
 
+    def test_get_projection_params_exact_epsg_match(self):
+        # codes that are only substrings of 4839 or 31467 are not supported
+        for code in ('epsg:83', 'epsg:3146'):
+            with pytest.raises(ValueError):
+                get_projection_params(code)
+        assert get_projection_params('epsg:4839')['bbox'] == 'meter(10.5,51)'
+        assert get_projection_params('epsg:31467')['bbox'] == 'meter(-20.9631343,0.0037502)'
+        assert get_projection_params('epsg:31468')['bbox'] == 'meter(-25.4097892,0.0037466)'
+
 
 class TestAngles:
     """
