@@ -34,78 +34,11 @@ from mslib.msui import flighttrack as ft
 from mslib.msui.socket_control import mscolab_get
 from urllib.parse import urljoin
 from mslib.msui.utils.colordialog import CustomColorDialog
-from mslib.utils.verify_waypoint_data import verify_waypoint_data
 from mslib.mscolab.api import endpoints
 from mslib.mscolab.api.schemas import (
     GetOperationByIdRequest,
     GetOperationByIdResponse,
 )
-
-
-class MultipleFlightpath:
-    """
-    Represent a Multiple FLightpath
-    """
-
-    def __init__(self, mapcanvas, wp, linewidth=2.0, color='blue', line_transparency=1.0, line_style="solid"):
-        self.map = mapcanvas
-        self.flightlevel = None
-        self.comments = ''
-        self.patches = []
-        self.waypoints = wp
-        self.linewidth = linewidth
-        self.line_transparency = line_transparency
-        self.line_style = line_style
-        self.color = color
-        self.draw()
-
-    def draw_line(self, x, y):
-        self.patches.append(self.map.plot(x, y, color=self.color, linewidth=self.linewidth,
-                                          alpha=self.line_transparency, linestyle=self.line_style))
-
-    def compute_xy(self, lon, lat):
-        x, y = self.map.gcpoints_path(lon, lat)
-        return x, y
-
-    def get_lonlat(self):
-        lon = []
-        lat = []
-        for i in range(len(self.waypoints)):
-            lat.append(self.waypoints[i][0])
-            lon.append(self.waypoints[i][1])
-        return lat, lon
-
-    def update(self, linewidth=None, color=None, line_transparency=None, line_style=None):
-        if linewidth is not None:
-            self.linewidth = linewidth
-        if color is not None:
-            self.color = color
-        if line_transparency is not None:
-            self.line_transparency = line_transparency
-        if line_style is not None:
-            self.line_style = line_style
-
-        for patch in self.patches:  # allows dynamic updating of the flight path's appearance without needing to
-            # remove and redraw the entire path
-            for elem in patch:
-                elem.set_linewidth(self.linewidth)
-                elem.set_color(self.color)
-                elem.set_alpha(self.line_transparency)
-                elem.set_linestyle(self.line_style)
-        self.map.ax.figure.canvas.draw()
-
-    def draw(self):
-        lat, lon = self.get_lonlat()
-        x, y = self.compute_xy(lon, lat)
-        self.draw_line(x, y)
-        self.map.ax.figure.canvas.draw()
-
-    def remove(self):
-        for patch in self.patches:
-            for elem in patch:
-                elem.remove()
-        self.patches = []
-        self.map.ax.figure.canvas.draw()
 
 
 def colour_pixmap(colour):
@@ -120,10 +53,35 @@ def lat_lon(wp_model):
 
 @dataclasses.dataclass
 class Style:
-    colour: tuple
+    """
+    The line attributes of a track, under matplotlib's names
+    """
+    color: tuple
     linewidth: float = 2.0
-    transparency: float = 1.0
-    line_style: str = "-"
+    alpha: float = 1.0
+    linestyle: str = "-"
+
+
+class MultipleFlightpath:
+    """
+    The line of a track on the map. Drawing the canvas is up to the caller, once for all lines it changes.
+    """
+
+    def __init__(self, map_canvas, waypoints, style):
+        self.map = map_canvas
+        self.waypoints = waypoints
+        self.style = style
+        self.plot()
+
+    def plot(self):
+        lats, lons = zip(*self.waypoints)
+        self.line, = self.map.plot(*self.map.gcpoints_path(lons, lats), **dataclasses.asdict(self.style))
+
+    def restyle(self):
+        self.line.set(**dataclasses.asdict(self.style))
+
+    def remove(self):
+        self.line.remove()
 
 
 class TrackList(QtCore.QIdentityProxyModel):
@@ -140,8 +98,6 @@ class TrackList(QtCore.QIdentityProxyModel):
 
     # the dock drew the checked tracks, or restyled one
     drawn = QtCore.pyqtSignal()
-    # (list, key, name): the dock couldn't get the waypoints of the track, it unchecked it
-    not_loaded = QtCore.pyqtSignal(object, object, str)
 
     def __init__(self, source_list, view, new_colour, parent=None):
         super().__init__(parent)
@@ -150,7 +106,11 @@ class TrackList(QtCore.QIdentityProxyModel):
         self.new_colour = new_colour
         self.active = None
         self.active_colour = (0, 0, 1, 1)
+        # the track the style options are for
+        self.current = None
         self.checked = set()
+        # the tracks the dock last couldn't get the waypoints of, it unchecked them
+        self.not_loaded = set()
         self.styles = {}
         self.patches = {}
         self.setSourceModel(source_list.model())
@@ -185,6 +145,9 @@ class TrackList(QtCore.QIdentityProxyModel):
     def keys(self):
         return [key for _, key in self.rows()]
 
+    def index_of(self, key):
+        return next((index for index, row_key in self.rows() if row_key == key), QtCore.QModelIndex())
+
     def is_checked(self, key):
         return key == self.active or key in self.checked
 
@@ -194,7 +157,7 @@ class TrackList(QtCore.QIdentityProxyModel):
         return self.styles[key]
 
     def colour(self, key):
-        return self.active_colour if key == self.active else self.style(key).colour
+        return self.active_colour if key == self.active else self.style(key).color
 
     def editable(self, key):
         """
@@ -242,7 +205,6 @@ class TrackList(QtCore.QIdentityProxyModel):
             # the active one stays checked, it is drawn as an inactive one when another one is activated
             elif key != self.active:
                 self.checked.discard(key)
-        self.refresh_rows()
         self.draw()
 
     def activate(self, key):
@@ -252,7 +214,6 @@ class TrackList(QtCore.QIdentityProxyModel):
         self.active = key
         if key is not None:
             self.checked.add(key)
-        self.refresh_rows()
         self.draw()
 
     def set_active_colour(self, colour):
@@ -264,14 +225,13 @@ class TrackList(QtCore.QIdentityProxyModel):
         for name, value in changes.items():
             setattr(style, name, value)
         if key in self.patches:
-            self.patches[key].update(color=style.colour, linewidth=style.linewidth,
-                                     line_transparency=style.transparency, line_style=style.line_style)
+            self.patches[key].restyle()
         self.refresh_rows()
         self.drawn.emit()
 
-    def waypoints(self, key):
+    def waypoints(self, keys):
         """
-        (lat, lon) of the waypoints of the track key, None if the dock can't get them
+        {key: [(lat, lon), ...]} of the tracks, without those the dock can't get
         """
         raise NotImplementedError
 
@@ -281,27 +241,17 @@ class TrackList(QtCore.QIdentityProxyModel):
         it has when it is drawn, as long as it is drawn; the active one is drawn by the top view, so the one that was
         active is drawn with its latest changes.
         """
-        wanted = {key: index for index, key in self.rows() if key in self.checked and key != self.active}
-        for key in [key for key in self.patches if key not in wanted]:
+        wanted = [key for key in self.keys() if key in self.checked and key != self.active]
+        for key in self.patches.keys() - set(wanted):
             self.patches.pop(key).remove()
-        not_loaded = []
-        for key, index in wanted.items():
-            if key in self.patches:
-                continue
-            waypoints = self.waypoints(key)
-            if waypoints is None:
-                self.checked.discard(key)
-                not_loaded.append((key, self.name(index)))
-                continue
-            style = self.style(key)
-            self.patches[key] = MultipleFlightpath(self.view.map, waypoints, color=style.colour,
-                                                   linewidth=style.linewidth, line_transparency=style.transparency,
-                                                   line_style=style.line_style)
-        if not_loaded:
-            self.refresh_rows()
+        for key, waypoints in self.waypoints([key for key in wanted if key not in self.patches]).items():
+            self.patches[key] = MultipleFlightpath(self.view.map, waypoints, self.style(key))
+        failed = {key for key in wanted if key not in self.patches}
+        self.checked -= failed
+        # until they are drawn, by the dock or as the active one by the top view
+        self.not_loaded = failed or self.not_loaded - {self.active, *self.patches}
+        self.refresh_rows()
         self.drawn.emit()
-        for key, name in not_loaded:
-            self.not_loaded.emit(self, key, name)
 
     def reproject(self):
         """
@@ -309,13 +259,13 @@ class TrackList(QtCore.QIdentityProxyModel):
         """
         for patch in self.patches.values():
             patch.remove()
-            patch.draw()
+            patch.plot()
 
     def legend(self):
         """
         (name, colour, line style) of the tracks checked, the active one included
         """
-        return [(self.name(index), self.colour(key), self.style(key).line_style)
+        return [(self.name(index), self.colour(key), self.style(key).linestyle)
                 for index, key in self.rows() if self.is_checked(key)]
 
     @QtCore.pyqtSlot()
@@ -333,7 +283,6 @@ class TrackList(QtCore.QIdentityProxyModel):
         Shows and draws the main list as it is now
         """
         self.forget_unlisted()
-        self.refresh_rows()
         self.draw()
 
     def forget_unlisted(self):
@@ -352,8 +301,8 @@ class FlightTrackList(TrackList):
     """
     key_attribute = "flighttrack_model"
 
-    def waypoints(self, key):
-        return lat_lon(key)
+    def waypoints(self, keys):
+        return {key: lat_lon(key) for key in keys}
 
     def forget_unlisted(self):
         # a flight track the main list doesn't list is closed
@@ -387,39 +336,36 @@ class OperationList(TrackList):
         self.mscolab_server_url = None
         self.token = None
         self.active = None
+        self.current = None
+        self.not_loaded.clear()
         self.checked.clear()
         self.styles.clear()
         self.draw()
 
-    def waypoints(self, key):
-        wp_model = self.load_wps_from_server(key)
-        return None if wp_model is None else lat_lon(wp_model)
+    def waypoints(self, keys):
+        waypoints = {}
+        for op_id in keys:
+            try:
+                # not WaypointsTableModel(xml_content=...), which is empty for None
+                wp_model = ft.WaypointsTableModel()
+                wp_model.load_from_xml_data(self.request_wps_from_server(op_id))
+                waypoints[op_id] = lat_lon(wp_model)
+            except (requests.exceptions.RequestException, ValueError, KeyError, SyntaxError) as ex:
+                # an error page of the server or a proxy, no content or no flight track
+                logging.warning("Could not load the waypoints of operation %s: %s", op_id, ex)
+                if isinstance(ex, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+                    # each of the others would wait for the timeout, too
+                    break
+        return waypoints
 
     def request_wps_from_server(self, op_id):
-        if self.mscolab_server_url is None:
-            return None
         req = GetOperationByIdRequest(op_id=op_id)
         url = urljoin(self.mscolab_server_url, endpoints.GET_OPERATION_BY_ID)
-        try:
-            r = mscolab_get(url, self.token, req.to_params())
-            r.raise_for_status()
-            parsed = GetOperationByIdResponse.from_text(r.text)
-        except (requests.exceptions.RequestException, ValueError, KeyError) as ex:
-            # an error page of the server or a proxy, or no content
-            logging.warning("Could not load the waypoints of operation %s: %s", op_id, ex)
-            return None
+        r = mscolab_get(url, self.token, req.to_params())
+        r.raise_for_status()
+        parsed = GetOperationByIdResponse.from_text(r.text)
         if parsed is not None:
             return parsed.content
-
-    def load_wps_from_server(self, op_id):
-        xml_content = self.request_wps_from_server(op_id)
-        if xml_content is None:
-            return None
-        # the server checks a flight track when it is saved, not one of an older server or edited by hand
-        if not verify_waypoint_data(xml_content):
-            logging.warning("The waypoints of operation %s are no flight track", op_id)
-            return None
-        return ft.WaypointsTableModel(xml_content=xml_content)
 
 
 class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidget):
@@ -464,8 +410,7 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         self.cbLineStyle.setCurrentText("Solid")
         # names of operations come from the server
         self.labelStatus.setTextFormat(QtCore.Qt.PlainText)
-        # (list, key) of the track the status line says the dock couldn't load
-        self.not_loaded_track = None
+        self.labelStatus.setWordWrap(True)
         self.colorPixmap.setPixmap(colour_pixmap(self.color))
 
         self.flight_tracks = FlightTrackList(listFlightTracks, view, self.get_random_color, self)
@@ -476,7 +421,6 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
             list_view.selectionModel().currentChanged.connect(self.current_changed)
             tracks.drawn.connect(self.update_legend)
             tracks.drawn.connect(self.update_controls)
-            tracks.not_loaded.connect(self.not_loaded)
 
         self.cbSlectAll1.stateChanged.connect(self.select_all_flight_tracks)
         self.cbSlectAll2.stateChanged.connect(self.select_all_operations)
@@ -542,44 +486,28 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
     def map_redrawn(self):
         for tracks, _ in self.lists():
             tracks.reproject()
+        self.view.draw_idle()
 
     def update_legend(self):
         self.view.update_flightpath_legend(self.flight_tracks.legend() + self.operations.legend())
 
-    def not_loaded(self, tracks, key, name):
-        self.not_loaded_track = (tracks, key)
-        self.labelStatus.setText(f"Status: Could not load the waypoints of {name}.")
-
-    def shows_not_loaded(self):
+    def current_changed(self, index):
         """
-        Whether the status line keeps saying that the dock couldn't load a track: while that track is listed and not
-        drawn, across the redraws of a switch or of a change of the main list; not once it is drawn, by the dock or as
-        the active one by the top view, after a logout or when the user selects a track
+        The user selected a track: the style options are for one track, of either list. A reload of the main list only
+        takes the selection from the view, update_controls gives it back.
         """
-        if self.not_loaded_track is not None:
-            tracks, key = self.not_loaded_track
-            if key in tracks.keys() and key not in tracks.patches and key != tracks.active:
-                return True
-            self.not_loaded_track = None
-        return False
-
-    def current_changed(self, current):
-        # the style options are for one track, of either list
-        if current.isValid():
-            for tracks, list_view in self.lists():
-                if tracks is not current.model():
-                    list_view.setCurrentIndex(QtCore.QModelIndex())
-        self.not_loaded_track = None
-        self.show_style()
+        if index.isValid() and index.model().key(index) != index.model().current:
+            for tracks, _ in self.lists():
+                tracks.current = tracks.key(index) if tracks is index.model() else None
+                tracks.not_loaded.clear()
+            self.show_style()
 
     def current_track(self):
         """
-        The list and the key of the track the style options are for, (None, None) for none
+        The list and the key of the track the style options are for, (None, None) for none listed
         """
-        for tracks, list_view in self.lists():
-            if list_view.currentIndex().isValid():
-                return tracks, tracks.key(list_view.currentIndex())
-        return None, None
+        return next(((tracks, tracks.current) for tracks, _ in self.lists() if tracks.current in tracks.keys()),
+                    (None, None))
 
     def show_style(self):
         """
@@ -592,21 +520,25 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
             with QtCore.QSignalBlocker(self.dsbx_linewidth), QtCore.QSignalBlocker(self.hsTransparencyControl), \
                     QtCore.QSignalBlocker(self.cbLineStyle):
                 self.dsbx_linewidth.setValue(style.linewidth)
-                self.hsTransparencyControl.setValue(round(style.transparency * 100))
-                self.cbLineStyle.setCurrentText(self.line_styles_reverse.get(style.line_style, "Solid"))
+                self.hsTransparencyControl.setValue(round(style.alpha * 100))
+                self.cbLineStyle.setCurrentText(self.line_styles_reverse.get(style.linestyle, "Solid"))
         self.update_controls()
 
     def update_controls(self):
         """
-        Enables the style options for a track the user can style, and says why not
+        Shows the current track in its list, enables the style options if the user can style it, and says why not
         """
+        for tracks, list_view in self.lists():
+            list_view.setCurrentIndex(tracks.index_of(tracks.current))
         tracks, key = self.current_track()
         editable = tracks is not None and tracks.editable(key)
         for control in (self.pushButton_color, self.dsbx_linewidth, self.hsTransparencyControl, self.cbLineStyle):
             control.setEnabled(editable)
-        if self.shows_not_loaded():
-            return
-        if key is None:
+        not_loaded = [tracks.name(index) for tracks, _ in self.lists()
+                      for index, listed in tracks.rows() if listed in tracks.not_loaded]
+        if not_loaded:
+            hint = f"Could not load the waypoints of {', '.join(not_loaded)}."
+        elif key is None:
             hint = "Select a flighttrack/operation"
         elif editable:
             hint = "✔ flight track selected"
@@ -625,10 +557,10 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         self.restyle(linewidth=value)
 
     def set_transparency(self, value):
-        self.restyle(transparency=value / 100)
+        self.restyle(alpha=value / 100)
 
     def set_linestyle(self, text):
-        self.restyle(line_style=self.line_styles[text])
+        self.restyle(linestyle=self.line_styles[text])
 
     def select_color(self):
         """
@@ -647,7 +579,7 @@ class MultipleFlightpathControlWidget(QtWidgets.QWidget, ui.Ui_MultipleViewWidge
         # (a closed flight track or a logout drops its style), and not for the active one, which shows the colour of
         # the options.
         if color.isValid() and tracks.styles.get(key) is style and key != tracks.active:
-            tracks.restyle(key, colour=color.getRgbF())
+            tracks.restyle(key, color=color.getRgbF())
 
     def get_random_color(self):
         """

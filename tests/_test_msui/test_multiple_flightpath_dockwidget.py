@@ -74,10 +74,6 @@ def test_initialization(main_window):
     assert multiple_flightpath_widget.color == (0, 0, 1, 1)
 
 
-def row_of(tracks, key):
-    return next(index.row() for index, row_key in tracks.rows() if row_key == key)
-
-
 def dock_keys(multiple_flightpath_widget):
     return multiple_flightpath_widget.flight_tracks.keys()
 
@@ -103,8 +99,8 @@ def style_of(multiple_flightpath_widget, wp_model):
 
 @pytest.mark.parametrize("change, value, expected", [
     ("dsbx_linewidth", 3.0, {"linewidth": 3.0}),
-    ("hsTransparencyControl", 50, {"transparency": 0.5}),
-    ("cbLineStyle", "Dashed", {"line_style": "--"}),
+    ("hsTransparencyControl", 50, {"alpha": 0.5}),
+    ("cbLineStyle", "Dashed", {"linestyle": "--"}),
 ])
 def test_style_options(main_window, change, value, expected):
     """The style options change the line of the current flight track, if it is checked and not the active one"""
@@ -125,9 +121,9 @@ def test_style_options(main_window, change, value, expected):
         control.setValue(value)
     style = style_of(multiple_flightpath_widget, wp_model)
     assert {name: getattr(style, name) for name in expected} == expected
-    line = patch.patches[0][0]
+    line = patch.line
     assert (line.get_linewidth(), line.get_alpha(), line.get_linestyle()) == (
-        style.linewidth, style.transparency, style.line_style)
+        style.linewidth, style.alpha, style.linestyle)
 
 
 def test_style_options_for_the_active_flight_track(main_window):
@@ -156,7 +152,7 @@ def test_setColour(main_window):
     color_dialog.color_buttons[0].click()
 
     wp_model = current_key(multiple_flightpath_widget)
-    assert QtGui.QColor.fromRgbF(*style_of(multiple_flightpath_widget, wp_model).colour) == color
+    assert QtGui.QColor.fromRgbF(*style_of(multiple_flightpath_widget, wp_model).color) == color
     assert item_colour(multiple_flightpath_widget, 1) == color
 
 
@@ -216,10 +212,10 @@ def test_legend_lists_the_checked_flight_tracks(main_window):
     check(multiple_flightpath_widget, 1, QtCore.Qt.Unchecked)
     assert legend(multiple_flightpath_widget) == [(active.name, multiple_flightpath_widget.color, "-")]
     check(multiple_flightpath_widget, 1)
-    multiple_flightpath_widget.flight_tracks.restyle(other, line_style="--")
+    multiple_flightpath_widget.flight_tracks.restyle(other, linestyle="--")
     style = style_of(multiple_flightpath_widget, other)
     assert legend(multiple_flightpath_widget) == [(active.name, multiple_flightpath_widget.color, "-"),
-                                                  (active.name, style.colour, "--")]
+                                                  (active.name, style.color, "--")]
     shown = multiple_flightpath_widget.view.plotter.ax.get_legend()
     assert [text.get_text() for text in shown.get_texts()] == [active.name, active.name]
 
@@ -292,7 +288,7 @@ def test_draws_the_flight_track_that_was_active_as_it_is(main_window):
     assert (10, 20) in patch.waypoints
 
 
-@pytest.mark.parametrize("meanwhile", ["another item is current", "no item is current", "closed", "activated"])
+@pytest.mark.parametrize("meanwhile", ["another item is current", "closed", "activated"])
 def test_colour_dialog_open_meanwhile(main_window, qtbot, meanwhile):
     """
     The colour dialog isn't modal. The colour went to the item current when it was chosen, raised without one, went
@@ -309,8 +305,6 @@ def test_colour_dialog_open_meanwhile(main_window, qtbot, meanwhile):
     color_dialog = multiple_flightpath_widget.findChild(QtWidgets.QDialog)
     if meanwhile == "another item is current":
         flight_tracks.setCurrentIndex(flight_tracks.model().index(0, 0))
-    elif meanwhile == "no item is current":
-        flight_tracks.setCurrentIndex(QtCore.QModelIndex())
     elif meanwhile == "closed":
         close_flight_track_at_index(main_window, 1)
         qtbot.wait_until(lambda: dock_keys(multiple_flightpath_widget) == [
@@ -326,7 +320,7 @@ def test_colour_dialog_open_meanwhile(main_window, qtbot, meanwhile):
                 for index, key in tracks.rows()}
     expected = colours()
     colour = QtGui.QColor(color_dialog.colors[0])
-    if meanwhile in ("another item is current", "no item is current"):
+    if meanwhile == "another item is current":
         expected[chosen] = (colour, colour)
     color_dialog.color_buttons[0].click()
     assert colours() == expected
@@ -409,11 +403,26 @@ def test_lines_follow_a_change_of_the_map(main_window, qtbot):
     with qtbot.waitSignal(view.redrawn, timeout=20000):
         sections.setCurrentIndex(1)
         sections.activated.emit(1)
-    line = multiple_flightpath_widget.flight_tracks.patches[drawn].patches[0][0]
+    line = multiple_flightpath_widget.flight_tracks.patches[drawn].line
     lat, lon = zip(*mf.lat_lon(drawn))
     x, y = view.map.gcpoints_path(lon, lat)
     assert list(line.get_xdata()) == pytest.approx(list(x))
     assert list(line.get_ydata()) == pytest.approx(list(y))
+
+
+def test_draws_the_canvas_once_for_all_lines(main_window, qtbot):
+    """The dock drew the canvas for each line it drew or removed, twice per line after each change of the map"""
+    main_window, multiple_flightpath_widget = main_window
+    for _ in range(3):
+        main_window.create_new_flight_track(activate=False)
+    qtbot.wait_until(lambda: not multiple_flightpath_widget.flight_tracks.refresh_pending())
+    select_all = multiple_flightpath_widget.cbSlectAll1
+    for change in (lambda: select_all.setChecked(True), multiple_flightpath_widget.map_redrawn,
+                   lambda: select_all.setChecked(False)):
+        with mock.patch.object(multiple_flightpath_widget.view, "draw") as draw:
+            change()
+            qtbot.wait_until(lambda: draw.called)
+        assert draw.call_count == 1
 
 
 def test_typing_a_line_width(main_window):
@@ -437,7 +446,7 @@ def test_moving_the_transparency_slider(main_window):
     slider.setValue(28)
     QtTest.QTest.keyClick(slider, QtCore.Qt.Key_Right)
     assert slider.value() == 29
-    assert style_of(multiple_flightpath_widget, current_key(multiple_flightpath_widget)).transparency == 0.29
+    assert style_of(multiple_flightpath_widget, current_key(multiple_flightpath_widget)).alpha == 0.29
     click_on_flight_track_in_docking_widget_at_index(multiple_flightpath_widget, 0)
     click_on_flight_track_in_docking_widget_at_index(multiple_flightpath_widget, 1)
     assert slider.value() == 29

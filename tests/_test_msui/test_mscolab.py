@@ -934,12 +934,8 @@ class Test_Mscolab:
     def _dock_operations(self, topview):
         return self._dock_rows(topview.docks[5].widget().operations)
 
-    @staticmethod
-    def _index(tracks, key):
-        return next(index for index, row_key in tracks.rows() if row_key == key)
-
     def _check(self, tracks, key, state=QtCore.Qt.Checked):
-        index = self._index(tracks, key)
+        index = tracks.index_of(key)
         assert tracks.flags(index) & QtCore.Qt.ItemIsUserCheckable
         assert tracks.setData(index, state, QtCore.Qt.CheckStateRole)
 
@@ -1100,7 +1096,7 @@ class Test_Mscolab:
         assert all(row.checked for row in self._dock_operations(topview).values())
 
     @pytest.mark.parametrize("meanwhile", [
-        "another item is current", "no item is current", "removed", "activated", "logged in again"])
+        "another item is current", "removed", "activated", "logged in again"])
     def test_multiple_flightpath_dock_colour_dialog_open_meanwhile(self, qtbot, meanwhile):
         """
         The colour dialog isn't modal. The colour went to the item current when it was chosen, raised without one,
@@ -1115,13 +1111,11 @@ class Test_Mscolab:
         operations = dock.operations
         second, third = (self.window.mscolab.get_op_id(name) for name in ("second", "third"))
         self._check(operations, second)
-        dock.list_operation_track.setCurrentIndex(self._index(operations, second))
+        dock.list_operation_track.setCurrentIndex(operations.index_of(second))
         dock.select_color()
         dialog = dock.findChild(CustomColorDialog)
         if meanwhile == "another item is current":
-            dock.list_operation_track.setCurrentIndex(self._index(operations, third))
-        elif meanwhile == "no item is current":
-            dock.list_operation_track.setCurrentIndex(QtCore.QModelIndex())
+            dock.list_operation_track.setCurrentIndex(operations.index_of(third))
         elif meanwhile == "removed":
             self._remove_from_main_list(qtbot, second)
         elif meanwhile == "activated":
@@ -1135,7 +1129,7 @@ class Test_Mscolab:
                     for op_id, row in self._dock_operations(topview).items()}
         expected = colours()
         red = QtGui.QColor("red")
-        if meanwhile in ("another item is current", "no item is current"):
+        if meanwhile == "another item is current":
             expected[second] = (red.getRgbF(), red)
         # a KeyError in a slot, which pytest-qt reports as a failure
         dialog.color_selected.emit(red)
@@ -1191,6 +1185,24 @@ class Test_Mscolab:
             assert set(dock.operations.patches) == {fourth}
         self._check(dock.operations, third)
         assert set(dock.operations.patches) == {third, fourth}
+
+    @pytest.mark.parametrize("failure, requests_sent", [
+        (requests.exceptions.ConnectionError, 1), (requests.exceptions.ReadTimeout, 1),
+        (requests.exceptions.HTTPError, 3)])
+    def test_multiple_flightpath_dock_select_all_without_the_server(self, qtbot, failure, requests_sent):
+        """
+        'Select all' waited for the timeout of a server that didn't answer once per operation. An error for one
+        operation says nothing about the others.
+        """
+        names = ["fourth", "second", "third"]
+        for name in names:
+            self._add_operation_for_user(name)
+        dock = self._login_with_multiple_flightpath_topview(qtbot).docks[5].widget()
+        with mock.patch.object(mf, "mscolab_get", side_effect=failure("down")) as get:
+            dock.cbSlectAll2.setChecked(True)
+        assert get.call_count == requests_sent
+        assert dock.operations.checked == {dock.operations.active}
+        assert dock.labelStatus.text() == f"Status: Could not load the waypoints of {', '.join(names)}."
 
     @pytest.mark.parametrize("reply", [None, "<FlightTrack/>"], ids=["not returned", "invalid FTML"])
     def test_multiple_flightpath_dock_with_an_operation_it_could_not_load(self, qtbot, reply):
@@ -1357,7 +1369,8 @@ class Test_Mscolab:
 
     def test_multiple_flightpath_dock_keeps_the_styling_of_an_operation_the_filter_hid(self, qtbot):
         """
-        An operation the category filter hid came back unchecked, in a new colour and with the default line width
+        An operation the category filter hid came back unchecked, in a new colour and with the default line width. Any
+        reload of the main list deselected the operation the user was styling.
         """
         from mslib.msui.utils.colordialog import CustomColorDialog
         self._second_in_other_category()
@@ -1365,16 +1378,24 @@ class Test_Mscolab:
         dock = topview.docks[5].widget()
         second = self.window.mscolab.get_op_id("second")
         self._check(dock.operations, second)
-        dock.list_operation_track.setCurrentIndex(self._index(dock.operations, second))
+        dock.list_operation_track.setCurrentIndex(dock.operations.index_of(second))
         dock.dsbx_linewidth.setValue(4.0)
         dock.select_color()
         dock.findChild(CustomColorDialog).color_selected.emit(QtGui.QColor("red"))
         style = dataclasses.asdict(dock.operations.style(second))
-        assert style["linewidth"] == 4.0 and style["colour"] == QtGui.QColor("red").getRgbF()
+        assert style["linewidth"] == 4.0 and style["color"] == QtGui.QColor("red").getRgbF()
+
+        def is_current():
+            return (dock.current_track() == (dock.operations, second) and dock.dsbx_linewidth.isEnabled()
+                    and dock.list_operation_track.currentIndex() == dock.operations.index_of(second))
+        self.window.mscolab.reload_operations()
+        self._wait_for_the_docks(qtbot)
+        assert is_current()
         self.window.filterCategoryCb.setCurrentText("default")
         qtbot.wait_until(lambda: second not in self._dock_operations(topview))
         self._wait_for_the_docks(qtbot)
         assert second not in dock.operations.patches
+        assert dock.current_track() == (None, None) and not dock.dsbx_linewidth.isEnabled()
         self.window.filterCategoryCb.setCurrentText("*ANY*")
         qtbot.wait_until(lambda: second in self._dock_operations(topview))
         self._wait_for_the_docks(qtbot)
@@ -1382,7 +1403,8 @@ class Test_Mscolab:
         assert row.checked and row.colour == QtGui.QColor("red")
         assert dataclasses.asdict(dock.operations.style(second)) == style
         assert second in dock.operations.patches
-        assert ("second", style["colour"], "-") in self._legend(dock)
+        assert ("second", style["color"], "-") in self._legend(dock)
+        assert is_current()
 
     def test_multiple_flightpath_dock_activation_loads_only_the_activated_operation(self, qtbot):
         """
@@ -1472,7 +1494,7 @@ class Test_Mscolab:
         dock = topview.docks[5].widget()
         op_id = dock.operations.active
         current = WaypointsTableModel(waypoints=[Waypoint(0, 0, 0), Waypoint(10, 10, 0), Waypoint(20, 20, 0)])
-        with mock.patch.object(mf.OperationList, "load_wps_from_server", return_value=current):
+        with mock.patch.object(mf.OperationList, "request_wps_from_server", return_value=current.get_xml_content()):
             self._activate(qtbot, self.window.listFlightTracks, 0, activation)
         assert dock.operations.patches[op_id].waypoints == [(0, 0), (10, 10), (20, 20)]
 
