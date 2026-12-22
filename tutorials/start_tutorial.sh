@@ -28,8 +28,8 @@ fi
 
 # deletes the temp directory
 function cleanup {
-  killall highlight-pointer
-  killall mscolab.py
+  if [[ -n "$HIGHLIGHT_PID" ]]; then kill "$HIGHLIGHT_PID" 2>/dev/null || true; fi
+  if [[ -n "$MSCOLAB_PID" ]]; then kill "$MSCOLAB_PID" 2>/dev/null || true; fi
   rm -rf "$WORK_DIR"
   echo "Deleted temp working directory $WORK_DIR"
 }
@@ -38,20 +38,16 @@ function cleanup {
 trap cleanup EXIT
 
 ~/bin/highlight-pointer -r 10 &
+HIGHLIGHT_PID=$!
 
 if [[ "$2" == "./tutorial_mscolab.py" ]]; then
-  # ToDo mscolab needs a -Y and a stop
   python $PYTHONPATH/mslib/mscolab/mscolab.py db --seed --yes
   # sleep(2)
   python $PYTHONPATH/mslib/mscolab/mscolab.py start &
+  MSCOLAB_PID=$!
   # sleep(2)
 fi
 
 export MSUI_CONFIG_PATH=$WORK_DIR
 
-exec "$@"
-
-# ToDo improve cleanup
-# sometimes the pointer is still active
-killall highlight-pointer
-rm -rf "$WORK_DIR"
+"$@"
