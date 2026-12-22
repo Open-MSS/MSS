@@ -668,7 +668,7 @@ class ConfigurationEditorWindow(QtWidgets.QMainWindow, ui_conf.Ui_ConfigurationE
         if dummy and self.check_modified():
             ret = QtWidgets.QMessageBox.warning(
                 self, self.tr("Dummy values detected"),
-                self.tr("Dummy values detected (keys colored in gray.)\n"
+                self.tr("Dummy values detected (options highlighted in gray)\n"
                         "Since they are dummy values you might face issues later on while working."
                         "\n\nDo you still want to continue to save?"),
                 QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
@@ -739,8 +739,12 @@ only an empty json file would be exported.\nDo you still want to continue?"""
         if msg != "":
             ret = QtWidgets.QMessageBox.warning(
                 self, self.tr("Mission Support System"), plain_text_as_html(self.tr(msg)),
-                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No | QtWidgets.QMessageBox.Cancel,
                 QtWidgets.QMessageBox.No)
+            if ret == QtWidgets.QMessageBox.Cancel:
+                # Qt also returns Cancel when the question is closed with X or Esc
+                event.ignore()
+                return
             if ret == QtWidgets.QMessageBox.Yes:
                 if not self.save_config():
                     event.ignore()
