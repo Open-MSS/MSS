@@ -71,6 +71,36 @@ not written by this dockwidget. Such a name is resolved against the directory of
 selected configuration file, the working directory the GUI happens to be started in
 is of no use here.
 
+Flight Tracks of the Configuration
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Selecting a configuration file with the **Select configuration file** button opens the
+flight tracks it names in the list of flight tracks of the main window:
+
+- Each file is opened once, also when several rows name it, and a file which is open
+  already is not opened again. Selecting the same configuration file again opens
+  nothing twice.
+- A file which is not there is left out, the **Download Plots Button** tells which one
+  is missing. A file which can't be read as a flight track gives a message, the other
+  flight tracks are opened nevertheless.
+- The active flight track stays the active one.
+
+Selecting a row of the left treewidget, or clicking it again, activates its flight track
+in the main window and in the view:
+
+- The file of the row decides which flight track that is, not the name in the
+  **Flight** column. A flight track which is not open, e.g. because it was closed in
+  the main window, is opened from its file first.
+- A row of a flight track which was never saved names no file: its flight track is
+  found by its name, also after the configuration was saved and selected again. The
+  dockwidget stores the name followed by ``.ftml``. A flight track named exactly as the
+  row says is found first, otherwise the one named without ``.ftml``: a row
+  ``example.ftml`` finds a flight track named ``example.ftml``, e.g. one imported from
+  ``example.ftml.csv``, and the flight track ``example`` only when no flight track is
+  named ``example.ftml``.
+- A row of an MSColab operation activates the operation.
+- A row without a flight changes neither.
+
 The **right treewidget** is used to configure the automated plotting flight sections, which are based on the view:
 
 - For **Top View**, it is `"automated_plotting_hsecs": [["URL", "Layer", "Styles", "Level"]]`.
@@ -87,7 +117,8 @@ There are three buttons— **Add**, **Update**, and **Remove**—under each tree
   - For the left treewidget, the current values of flight, section, vertical, filename, init_time, and time are inserted.
   - For the right treewidget, the current values of URL, Layers, Styles, Level, Start Time, End Time, and Time Interval are inserted.
 
-- **Remove Button**: Removes the selected row.
+- **Remove Button**: Removes the selected row. The active flight track or operation stays
+  active, no other row is selected and no flight track is opened.
 
 - **Update Button**: Updates the selected row with the current values (only active after selecting a row).
 

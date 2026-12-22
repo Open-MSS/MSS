@@ -34,7 +34,8 @@ import xml.parsers.expat
 def verify_waypoint_data(xml_content):
     """
     Whether xml_content is a flight track with at least two waypoints whose positions and flight levels are
-    finite numbers. Returns False for anything else, it never raises (#3336).
+    finite numbers and whose comments start with text, if any. Returns False for anything else, it never
+    raises (#3336).
     """
     try:
         doc = defusedxml.minidom.parseString(xml_content)
@@ -65,7 +66,11 @@ def _is_flight_track(doc):
         # e.g. nan, inf or 1e400: msui can't compute or show such a flight track
         if not all(math.isfinite(value) for value in values):
             return False
-        if not wp_el.getElementsByTagName("Comments"):
+        comments = wp_el.getElementsByTagName("Comments")
+        if not comments:
+            return False
+        # msui reads the text the comments start with, an element has none
+        if comments[0].firstChild is not None and comments[0].firstChild.nodeType == comments[0].ELEMENT_NODE:
             return False
 
     return True
