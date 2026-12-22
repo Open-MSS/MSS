@@ -28,7 +28,7 @@ import json
 from pathlib import Path
 
 import mock
-from PyQt5 import QtWidgets
+from PyQt5 import QtCore, QtWidgets
 from mslib.msui import editor
 
 
@@ -63,6 +63,22 @@ def _editor_with_change(tmp_path):
     return window
 
 
+def _editor_with_dummy_value(tmp_path):
+    """
+    An editor window that saves to tmp_path, with a dummy value added by the "+ Add" button
+    """
+    window = editor.ConfigurationEditorWindow()
+    window.path = str(tmp_path / "msui_settings.json")
+    window.optCb.setCurrentText("default_WMS")
+    window.view.selectionModel().select(
+        window.proxy_model.index(0, 0),
+        QtCore.QItemSelectionModel.ClearAndSelect | QtCore.QItemSelectionModel.Rows)
+    window.addOptBtn.click()
+    assert window.validate_data() == (False, True)
+    assert window.check_modified()
+    return window
+
+
 def test_save_config_and_restart(qtbot, tmp_path):
     """
     Saving changes asks for the restart, and the file is saved already when the restart signal
@@ -74,10 +90,13 @@ def test_save_config_and_restart(qtbot, tmp_path):
     saved_at_signal = []
     window.restartApplication.connect(
         lambda: saved_at_signal.append(json.loads(Path(window.path).read_text())["num_interpolation_points"]))
-    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes) as m:
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes) as m, \
+            mock.patch.object(window, "_save_to_path", wraps=window._save_to_path) as save:
         assert window.save_config() is True
     assert "restart" in m.call_args_list[0][0][2]
     assert saved_at_signal == [30]
+    save.assert_called_once_with(window.path)
+    assert window.restart_on_save is False
     assert not window.isVisible()
     assert not window.check_modified()
 
@@ -90,12 +109,87 @@ def test_save_config_declined(qtbot, tmp_path):
     emitted = mock.Mock()
     window.restartApplication.connect(emitted)
     with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.No):
-        window.save_config()
+        assert window.save_config() is False
     assert not Path(window.path).exists()
     emitted.assert_not_called()
     assert window.check_modified()
     with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.No):
         window.close()
+
+
+def test_close_with_dummy_value(qtbot, tmp_path):
+    """
+    Closing the editor with an unsaved dummy value asks about the dummy value
+    """
+    window = _editor_with_dummy_value(tmp_path)
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.No) as m:
+        window.close()
+    assert m.call_count == 1
+    assert "Dummy keys/values found in config." in m.call_args[0][2]
+    assert not Path(window.path).exists()
+
+
+def test_close_with_saved_dummy_value(qtbot, tmp_path):
+    """
+    Closing the editor without changes doesn't ask about a dummy value that is saved already
+    """
+    window = _editor_with_dummy_value(tmp_path)
+    window._save_to_path(window.path)
+    assert window.validate_data() == (False, True)
+    assert not window.check_modified()
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes) as m:
+        window.close()
+    assert m.call_count == 1
+    assert m.call_args[0][2] == "Do you want to close the config editor?"
+
+
+def test_close_with_change(qtbot, tmp_path):
+    """
+    Closing the editor with an unsaved change and no dummy value asks to save the change
+    """
+    window = _editor_with_change(tmp_path)
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.No) as m:
+        window.close()
+    assert m.call_count == 1
+    assert "Save Changes to default msui_settings.json?" in m.call_args[0][2]
+    assert not Path(window.path).exists()
+
+
+def test_close_and_decline_restart(qtbot, tmp_path):
+    """
+    Declining the restart while closing the editor doesn't save and keeps the editor open
+    """
+    window = _editor_with_change(tmp_path)
+    window.show()
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning",
+                    side_effect=[QtWidgets.QMessageBox.Yes, QtWidgets.QMessageBox.No]) as m:
+        window.close()
+    assert "Save Changes to default msui_settings.json?" in m.call_args_list[0][0][2]
+    assert "restart" in m.call_args_list[1][0][2]
+    assert window.isVisible()
+    assert not Path(window.path).exists()
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.No):
+        window.close()
+
+
+def test_close_without_restart(qtbot, tmp_path):
+    """
+    The main window sets restart_on_save to False before it closes the editor: a change is saved once,
+    without asking for a restart
+    """
+    window = _editor_with_change(tmp_path)
+    window.show()
+    emitted = mock.Mock()
+    window.restartApplication.connect(emitted)
+    window.restart_on_save = False
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes) as m, \
+            mock.patch.object(window, "_save_to_path", wraps=window._save_to_path) as save:
+        window.close()
+    assert m.call_count == 1
+    assert "Save Changes to default msui_settings.json?" in m.call_args[0][2]
+    save.assert_called_once_with(window.path)
+    emitted.assert_not_called()
+    assert not window.isVisible()
 
 
 def test_export_config(qtbot, tmp_path):
