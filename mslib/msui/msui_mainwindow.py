@@ -488,13 +488,8 @@ class MSUIMainWindow(QtWidgets.QMainWindow, ui.Ui_MSUIMainWindow):
     viewsChanged = QtCore.pyqtSignal(name="viewsChanged")
     signal_activate_flighttrack = QtCore.pyqtSignal(ft.WaypointsTableModel, name="signal_activate_flighttrack")
     signal_activate_operation = QtCore.pyqtSignal(int, name="signal_activate_operation")
-    signal_operation_added = QtCore.pyqtSignal(int, str, name="signal_operation_added")
-    signal_operation_removed = QtCore.pyqtSignal(int, name="signal_operation_removed")
     signal_login_mscolab = QtCore.pyqtSignal(str, str, name="signal_login_mscolab")
     signal_logout_mscolab = QtCore.pyqtSignal(name="signal_logout_mscolab")
-    signal_listFlighttrack_doubleClicked = QtCore.pyqtSignal()
-    signal_permission_revoked = QtCore.pyqtSignal(int)
-    signal_render_new_permission = QtCore.pyqtSignal(int, str)
     refresh_signal_connect = QtCore.pyqtSignal()
 
     def __init__(self, local_operations_data=None, tutorial_mode=False, *args):
@@ -610,14 +605,9 @@ class MSUIMainWindow(QtWidgets.QMainWindow, ui.Ui_MSUIMainWindow):
         # disable category until connected/login into mscolab
         self.filterCategoryCb.setEnabled(False)
         self.mscolab.signal_unarchive_operation.connect(self.activate_operation_slot)
-        self.mscolab.signal_operation_added.connect(self.add_operation_slot)
-        self.mscolab.signal_operation_removed.connect(self.remove_operation_slot)
         # signal to signal, so that Qt drops the connections with either object (#3329)
         self.mscolab.signal_login_mscolab.connect(self.signal_login_mscolab)
         self.mscolab.signal_logout_mscolab.connect(self.signal_logout_mscolab)
-        self.mscolab.signal_listFlighttrack_doubleClicked.connect(self.signal_listFlighttrack_doubleClicked)
-        self.mscolab.signal_permission_revoked.connect(self.signal_permission_revoked)
-        self.mscolab.signal_render_new_permission.connect(self.signal_render_new_permission)
 
         self.openOperationsGb.hide()
 
@@ -687,14 +677,6 @@ class MSUIMainWindow(QtWidgets.QMainWindow, ui.Ui_MSUIMainWindow):
     @QtCore.pyqtSlot(int)
     def activate_operation_slot(self, active_op_id):
         self.signal_activate_operation.emit(active_op_id)
-
-    @QtCore.pyqtSlot(int, str)
-    def add_operation_slot(self, op_id, path):
-        self.signal_operation_added.emit(op_id, path)
-
-    @QtCore.pyqtSlot(int)
-    def remove_operation_slot(self, op_id):
-        self.signal_operation_removed.emit(op_id)
 
     def add_plugin_submenu(self, name, extension, function, pickertype, plugin_type="Import"):
         if plugin_type == "Import":

@@ -212,13 +212,8 @@ class MSUITopViewWindow(MSUIMplViewWindow, ui.Ui_TopViewWindow):
     signal_activate_flighttrack1 = QtCore.pyqtSignal(ft.WaypointsTableModel)
     signal_activate_operation = QtCore.pyqtSignal(int)
     signal_ft_vertices_color_change = QtCore.pyqtSignal(tuple)
-    signal_operation_added = QtCore.pyqtSignal(int, str)
-    signal_operation_removed = QtCore.pyqtSignal(int)
     signal_login_mscolab = QtCore.pyqtSignal(str, str)
     signal_logout_mscolab = QtCore.pyqtSignal()
-    signal_listFlighttrack_doubleClicked = QtCore.pyqtSignal()
-    signal_permission_revoked = QtCore.pyqtSignal(int)
-    signal_render_new_permission = QtCore.pyqtSignal(int, str)
     sections_changed = QtCore.pyqtSignal(str)
     refresh_signal_emit = QtCore.pyqtSignal()
     refresh_signal_send = QtCore.pyqtSignal()
@@ -239,13 +234,9 @@ class MSUITopViewWindow(MSUIMplViewWindow, ui.Ui_TopViewWindow):
         # ToDo review 2026 after EOL of Win 10 if we can use parent again
         self.mainwindow_signal_login_mscolab = mainwindow.signal_login_mscolab
         self.mainwindow_signal_logout_mscolab = mainwindow.signal_logout_mscolab
-        self.mainwindow_signal_listFlighttrack_doubleClicked = mainwindow.signal_listFlighttrack_doubleClicked
         self.mainwindow_signal_activate_operation = mainwindow.signal_activate_operation
-        self.mainwindow_signal_permission_revoked = mainwindow.signal_permission_revoked
-        self.mainwindow_signal_render_new_permission = mainwindow.signal_render_new_permission
         self.mainwindow_signal_activate_flighttrack = mainwindow.signal_activate_flighttrack
         self.mainwindow_listFlightTracks = mainwindow.listFlightTracks
-        self.mainwindow_filterCategoryCb = mainwindow.filterCategoryCb
         self.mainwindow_listOperationsMSC = mainwindow.listOperationsMSC
 
         self.setupUi(self)
@@ -305,10 +296,8 @@ class MSUITopViewWindow(MSUIMplViewWindow, ui.Ui_TopViewWindow):
             self.mainwindow_signal_activate_flighttrack.connect(self.update_active_flighttrack)
             self.mainwindow_signal_activate_operation.connect(self.update_active_operation)
 
-            self.signal_operation_added.connect(self.add_operation_slot)
-            self.signal_operation_removed.connect(self.remove_operation_slot)
-
             self.mainwindow_signal_login_mscolab.connect(self.login)
+            self.mainwindow_signal_logout_mscolab.connect(self.logout)
 
     def __del__(self):
         del self.mpl.canvas.waypoints_interactor
@@ -319,6 +308,8 @@ class MSUITopViewWindow(MSUIMplViewWindow, ui.Ui_TopViewWindow):
         Slot that handles update of active flighttrack variable.
         """
         self.active_flighttrack = active_flighttrack
+        # a dock opened later must not take the operation that was active before
+        self.active_op_id = None
         self.signal_activate_flighttrack1.emit(active_flighttrack)
 
     @QtCore.pyqtSlot(int)
@@ -326,19 +317,19 @@ class MSUITopViewWindow(MSUIMplViewWindow, ui.Ui_TopViewWindow):
         self.active_op_id = active_op_id
         self.signal_activate_operation.emit(self.active_op_id)
 
-    @QtCore.pyqtSlot(int, str)
-    def add_operation_slot(self, op_id, path):
-        self.signal_operation_added.emit(op_id, path)
-
-    @QtCore.pyqtSlot(int)
-    def remove_operation_slot(self, op_id):
-        self.signal_operation_removed.emit(op_id)
-
     @QtCore.pyqtSlot(str, str)
     def login(self, mscolab_server_url, token):
         self.mscolab_server_url = mscolab_server_url
         self.token = token
         self.signal_login_mscolab.emit(mscolab_server_url, token)
+
+    @QtCore.pyqtSlot()
+    def logout(self):
+        # a multiple flightpath dock opened later must not connect with these (#3339)
+        self.mscolab_server_url = None
+        self.token = None
+        # the main window activates a local flight track (#3373)
+        self.active_op_id = None
 
     def setup_top_view(self):
         """
@@ -416,7 +407,6 @@ class MSUITopViewWindow(MSUIMplViewWindow, ui.Ui_TopViewWindow):
                 widget = mf.MultipleFlightpathControlWidget(parent=self, view=self.mpl.canvas,
                                                             listFlightTracks=self.mainwindow_listFlightTracks,
                                                             listOperationsMSC=self.mainwindow_listOperationsMSC,
-                                                            category=self.mainwindow_filterCategoryCb,
                                                             activeFlightTrack=self.active_flighttrack,
                                                             active_op_id=self.active_op_id,
                                                             mscolab_server_url=self.mscolab_server_url,
@@ -425,9 +415,6 @@ class MSUITopViewWindow(MSUIMplViewWindow, ui.Ui_TopViewWindow):
                 # Signal to signal, not emit or lambdas: Qt drops these connections when this window is
                 # deleted, otherwise the main window would emit into a closed top view (#3329).
                 self.mainwindow_signal_logout_mscolab.connect(self.signal_logout_mscolab)
-                self.mainwindow_signal_listFlighttrack_doubleClicked.connect(self.signal_listFlighttrack_doubleClicked)
-                self.mainwindow_signal_permission_revoked.connect(self.signal_permission_revoked)
-                self.mainwindow_signal_render_new_permission.connect(self.signal_render_new_permission)
                 if self.active_op_id is not None:
                     self.signal_activate_operation.emit(self.active_op_id)
             elif index == AUTOPLOT:
