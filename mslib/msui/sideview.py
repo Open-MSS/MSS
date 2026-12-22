@@ -379,14 +379,6 @@ class MSUISideViewWindow(MSUIMplViewWindow, ui.Ui_SideViewWindow):
         self.currurl = strr
 
     @QtCore.pyqtSlot()
-    def layer_val_changed(self, strr):
-        self.currlayerobj = strr
-        layerstring = str(strr)
-        second_colon_index = layerstring.find(':', layerstring.find(':') + 1)
-        self.currurl = layerstring[:second_colon_index].strip() if second_colon_index != -1 else layerstring.strip()
-        self.currlayer = layerstring.split('|')[1].strip() if '|' in layerstring else None
-
-    @QtCore.pyqtSlot()
     def tree_item_select(self, url, layer, style, level):
         self.item_selected.emit(url, layer, style, level)
 

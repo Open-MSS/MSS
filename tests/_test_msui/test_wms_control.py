@@ -440,6 +440,59 @@ class Test_HSecWMSControlWidget(WMSControlWidgetSetup):
             assert self.window.receivers(self.window.fetch) == 1
             assert self.window.receivers(self.window.prefetch) == 1
 
+    def test_autoplot_row_selection_exact_layer(self, qtbot):
+        """
+        A row of the autoplot dock selects the layer of its server with exactly its name. A name that only ends
+        like the name of a layer selects nothing and leaves the dock usable; before, it selected that layer.
+        """
+        self.query_server(qtbot, self.url)
+        url = list(self.window.multilayers.layers)[0]
+        layer = self.window.multilayers.listLayers.topLevelItem(0).child(0).get_layer()
+        with qtbot.wait_signal(self.window.image_displayed, timeout=WMS_REQUEST_TIMEOUT_MS):
+            self.window.row_is_selected(url, layer, "", "", "top")
+        assert self.window.current_sel_layer.get_layer() == layer
+        assert self.window.current_sel_layer.wms_name == url
+        self.window.row_is_selected(url, layer[1:], "", "", "top")
+        assert self.window.current_sel_layer is None
+        assert self.window.multilayers.threads == 0
+
+    def test_autoplot_row_selection_name_ending_in_synced(self, qtbot):
+        """
+        A layer whose name ends in " (synced)" is found by its full name, the name of the server's layer object
+        """
+        self.query_server(qtbot, self.url)
+        url = list(self.window.multilayers.layers)[0]
+        item = self.window.multilayers.listLayers.topLevelItem(0).child(0)
+        title, name = item.text(0).rsplit(" | ", 1)
+        synced_name = f"{name} (synced)"
+        # as the server would name it: the item text, and its key among the layers of the server, end in it too
+        layers = self.window.multilayers.layers
+        layers[url] = {(f"{title} | {synced_name}" if key == item.text(0) else key): value
+                       for key, value in layers[url].items()}
+        item.setText(0, f"{title} | {synced_name}")
+        with mock.patch.object(item.layerobj, "name", synced_name), mock.patch.object(self.window, "auto_update"):
+            self.window.row_is_selected(url, synced_name, "", "", "top")
+            assert self.window.current_sel_layer is item
+        assert self.window.multilayers.threads == 0
+
+    def test_select_layer_and_style_exact_layer(self, qtbot):
+        """
+        After loading the capabilities for an autoplot row, the layer of that server with exactly its name is
+        selected; a name that only ends like the name of a layer selects nothing
+        """
+        self.query_server(qtbot, self.url)
+        url = list(self.window.multilayers.layers)[0]
+        item = self.window.multilayers.listLayers.topLevelItem(0).child(0)
+        layer = item.layerobj.name
+        with mock.patch.object(self.window, "auto_update"):
+            self.window.select_layer_and_style(url, layer, "")
+            assert self.window.current_sel_layer is item
+            self.window.select_layer_and_style(url, layer[1:], "")
+            assert self.window.current_sel_layer is None
+            # only the layers of the given server count
+            self.window.select_layer_and_style("http://other.invalid/", layer, "")
+            assert self.window.current_sel_layer is None
+
     def test_server_getmap_cached(self, qtbot):
         """
         assert that a getmap call to a WMS server displays an image
