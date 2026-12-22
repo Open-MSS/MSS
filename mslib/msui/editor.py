@@ -692,8 +692,9 @@ class ConfigurationEditorWindow(QtWidgets.QMainWindow, ui_conf.Ui_ConfigurationE
                     self.restartApplication.emit()
                     self.restart_on_save = False
                     self.close()
+                    return True
                 else:
-                    return
+                    return False
             self.restart_on_save = True
             logging.debug("saving config file to: %s", self.path)
             self._save_to_path(self.path)
@@ -730,7 +731,7 @@ only an empty json file would be exported.\nDo you still want to continue?"""
         invalid, dummy = self.validate_data()
         if invalid:
             msg = self.tr("Invalid keys/values found in config.\nDo you want to rectify and save changes?")
-        elif dummy and not self.check_modified:
+        elif dummy and self.check_modified():
             msg = self.tr("Dummy keys/values found in config.\nDo you want to rectify and save changes?")
         elif self.check_modified():
             msg = self.tr(
