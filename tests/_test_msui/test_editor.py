@@ -187,3 +187,45 @@ def test_save_config_without_restart(qtbot, tmp_path, key, value):
         window.close()
     assert m.call_count == 1
     assert "close the config editor" in m.call_args[0][2]
+
+
+def _put_default_back(window, tmp_path):
+    """
+    Undo the change of _editor_with_change by importing the default value; the next save doesn't ask for a restart
+    """
+    import_file = tmp_path / "default.json"
+    import_file.write_text(json.dumps({"num_interpolation_points": editor.default_options["num_interpolation_points"]}))
+    with mock.patch("mslib.msui.editor.get_open_filename", return_value=str(import_file)):
+        window.import_config()
+    window.restart_on_save = False
+
+
+def test_export_over_settings_file(qtbot, tmp_path):
+    """
+    An export over the active settings file is a save: putting the old value back and saving writes the file again
+    """
+    window = _editor_with_change(tmp_path)
+    with mock.patch("mslib.msui.editor.get_save_filename", return_value=window.path):
+        window.export_config()
+    assert not window.check_modified()
+    _put_default_back(window, tmp_path)
+    assert window.save_config()
+    assert "num_interpolation_points" not in json.loads(Path(window.path).read_text())
+
+
+def test_save_old_value_after_failed_save(qtbot, tmp_path):
+    """
+    A failed save can leave a broken settings file: putting the old value back and saving repairs it
+    """
+    window = _editor_with_change(tmp_path)
+    window.restart_on_save = False
+
+    def write_half(self, data, **kwargs):
+        self.write_bytes(data[:20].encode("utf8"))
+        raise OSError("No space left on device")
+
+    with mock.patch("mslib.msui.editor.Path.write_text", write_half), pytest.raises(OSError):
+        window.save_config()
+    _put_default_back(window, tmp_path)
+    assert window.save_config()
+    assert "num_interpolation_points" not in json.loads(Path(window.path).read_text())

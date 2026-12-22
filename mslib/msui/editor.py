@@ -604,7 +604,8 @@ class ConfigurationEditorWindow(QtWidgets.QMainWindow, ui_conf.Ui_ConfigurationE
         return json_data
 
     def _save_to_path(self, filename):
-        # last_saved is only set when writing didn't raise an error
+        # when writing raises an error the file may be broken, then nothing counts as saved
+        self.last_saved = None
         self.last_saved = self._write_to_path(filename)
 
     def validate_data(self):
@@ -727,7 +728,11 @@ only an empty json file would be exported.\nDo you still want to continue?"""
 
         path = get_save_filename(self, "Export configuration", "msui_settings", "JSON files (*.json)")
         if path:
-            self._write_to_path(path)
+            if Path(path).resolve() == Path(self.path).resolve():
+                # an export over the active settings file is a save
+                self._save_to_path(path)
+            else:
+                self._write_to_path(path)
 
     def closeEvent(self, event):
         msg = ""
