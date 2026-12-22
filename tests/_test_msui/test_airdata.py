@@ -24,16 +24,63 @@
     See the License for the specific language governing permissions and
     limitations under the License.
 """
+import json
+
+import keyring
 import mock
+import pytest
+import requests
 from pathlib import Path
 from PyQt5 import QtWidgets
-from mslib.msui.utils.airdata import download_progress, get_airports, \
-    get_available_airspaces, update_airspace, get_airspaces
+from mslib.msui.utils import airdata
+from mslib.msui.utils.airdata import download_progress, get_airports, update_airspace, get_airspaces, \
+    ask_openaip_api_key, get_openaip_api_key, OPENAIP_KEY_SERVICE, OPENAIP_KEY_USER
 from tests.constants import MSUI_CONFIG_PATH
 
 
 AIPDIR = Path(MSUI_CONFIG_PATH) / "downloads" / "aip"
 AIPDIR.mkdir(parents=True, exist_ok=True)
+
+# the answer of the old openAIP bucket since it needs a paying project (#3413)
+REQUESTER_PAYS_TEXT = "Bucket is a requester pays bucket but no user project provided."
+
+# an airspace as the openAIP Core API returns it (shortened); units: 0 meter, 1 feet, 6 flight level
+SOFIA_TMA = {
+    "_id": "631330d834a543d6cb4a83fe",
+    "name": "TMA 1 SOFIA 123.700",
+    "type": 7,
+    "icaoClass": 2,
+    "country": "BG",
+    "upperLimit": {"value": 245, "unit": 6, "referenceDatum": 2},
+    "lowerLimit": {"value": 8500, "unit": 1, "referenceDatum": 1},
+    "geometry": {"type": "Polygon", "coordinates": [[[22.4899253237031, 43.56620830068364],
+                                                     [22.79416666666667, 43.478611111111114],
+                                                     [23.09111111111111, 43.39222222222222],
+                                                     [22.4899253237031, 43.56620830068364]]]},
+}
+SOFIA_CTR = {
+    "_id": "631330d834a543d6cb4a8400",
+    "name": "CTR SOFIA",
+    "country": "BG",
+    "upperLimit": {"value": 1500, "unit": 0, "referenceDatum": 1},
+    "lowerLimit": {"value": 0, "unit": 1, "referenceDatum": 0},
+    "geometry": {"type": "Polygon", "coordinates": [[[23.2, 42.6], [23.5, 42.6], [23.5, 42.8], [23.2, 42.6]]]},
+}
+
+
+def _response(status_code, content):
+    response = requests.Response()
+    response.status_code = status_code
+    response._content = content.encode() if isinstance(content, str) else json.dumps(content).encode()
+    response.url = airdata.OPENAIP_AIRSPACES_URL
+    return response
+
+
+def _pages(*items_per_page):
+    """ the answers of the API for a result over several pages """
+    return [_response(200, {"page": page, "limit": 1000, "totalCount": 2, "totalPages": len(items_per_page),
+                            "items": items, **({"nextPage": page + 1} if page < len(items_per_page) else {})})
+            for page, items in enumerate(items_per_page, start=1)]
 
 
 def _download_progress_airports(path, url):
@@ -51,59 +98,31 @@ def _download_progress_airports(path, url):
     file_path.write_text(text)
 
 
-def _download_progress_airspace(path, url):
-    """ mock expensive download from external site"""
-    assert path is not None
-    assert url is not None
-    text = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
- <!-- For Testing ONLY -->
-<OPENAIP VERSION="1668386405436" DATAFORMAT="1.1" xmlns="https://www.openaip.net"\
- xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"\
-  xsi:schemaLocation="https://www.openaip.net https://storage.googleapis.com/d644c13a-ed49-48ad-8493-d3e55d3281a5\
-  /assets/common/openaip-schema-v1.xsd">
-<AIRSPACES><ASP CATEGORY="C"><VERSION>1669682436912</VERSION><ID>631330d834a543d6cb4a83fe\
-</ID><COUNTRY>BG</COUNTRY><NAME>TMA 1 SOFIA 123.700</NAME><ALTLIMIT_TOP REFERENCE="STD">\
-<ALT UNIT="FL">245</ALT></ALTLIMIT_TOP><ALTLIMIT_BOTTOM REFERENCE="MSL"><ALT UNIT="F">8500</ALT>\
-</ALTLIMIT_BOTTOM><GEOMETRY><POLYGON>22.4899253237031 43.56620830068364,22.79416666666667 \
-43.478611111111114,23.09111111111111 43.39222222222222,23.31277777777778 43.32833333333333,\
-23.80777777777778 43.151111111111106,24.220555555555553 43.09527777777778,24.16333333333333 \
-42.705000000000005,24.129444444444445 42.66027777777778,24.029444444444444 42.52777777777778,\
-24.371111111111112 42.37583333333333,24.25583333333333 42.23416666666667,24.078055555555554 \
-42.31361111111111,23.90694444444444 42.30916666666666,22.691666666666666 42.269999999999996,\
-22.634999999999998 42.882222222222225,22.636388888888888 42.87916666666667,22.65694444444444 \
-42.88111111111111,22.66722222222222 42.87638888888889,22.676944444444445 42.86694444444444,\
-22.68166666666667 42.86333333333334,22.684722222222224 42.87083333333334,22.698888888888888 \
-42.88,22.703888888888887 42.88666666666666,22.713055555555556 42.88055555555555,22.720555555555553 \
-42.88388888888889,22.739444444444445 42.88527777777778\
-</POLYGON></GEOMETRY></ASP></AIRSPACES>
-</OPENAIP>
-'''
-    file_path = AIPDIR / "bg_asp.xml"
-    file_path.write_text(text)
-
-
-def _download_incomplete_airspace(path, url):
-    """ mock expensive download from external site"""
-    assert path is not None
-    assert url is not None
-    text = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
- <!-- For Testing ONLY -->
-<OPENAIP VERSION="1668386405436" DATAFORMAT="1.1" xmlns="https://www.openaip.net"\
- xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"\
-  xsi:schemaLocation="https://www.openaip.net https://storage.googleapis.com/d644c13a-ed49-48ad-8493-d3e55d3281a5\
-  /assets/common/openaip-schema-v1.xsd">
-<AIRSPACES></AIRSPACES>
-</OPENAIP>
-'''
-    file_path = AIPDIR / "bg_asp.xml"
-    file_path.write_text(text)
-
-
 def _cleanup_test_files():
-    file_path = [AIPDIR / "bg_asp.xml", AIPDIR / "airports.csv"]
-    for file in file_path:
+    for file in [AIPDIR / "bg_asp.json", AIPDIR / "airports.csv"]:
         if file.exists():
             file.unlink()
+    airdata._airspace_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def qapp_for_cursor(qtbot):
+    """ the download sets the wait cursor, which needs a QApplication as in msui """
+    yield
+
+
+@pytest.fixture
+def openaip_key():
+    """ an API key in the (test) keyring """
+    keyring.set_password(OPENAIP_KEY_SERVICE, OPENAIP_KEY_USER, "key-from-keyring")
+    yield "key-from-keyring"
+
+
+@pytest.fixture
+def no_openaip_key():
+    """ no API key in the keyring (the test keyring returns a default password for every entry) """
+    with mock.patch("mslib.msui.utils.airdata.get_password_from_keyring", return_value=""):
+        yield
 
 
 def test_download_progress():
@@ -111,6 +130,17 @@ def test_download_progress():
     file_path.parent.mkdir(parents=True, exist_ok=True)
     download_progress(str(file_path), 'https://www.examplefile.com/file-download/19')
     assert file_path.exists()
+
+
+@mock.patch("PyQt5.QtWidgets.QMessageBox.information")
+def test_download_progress_http_error(infobox):
+    """ an error page of the server is not stored as the data file (#3413) """
+    file_path = AIPDIR / "airports.csv"
+    with mock.patch("mslib.msui.utils.airdata.requests.get", return_value=_response(400, REQUESTER_PAYS_TEXT)):
+        download_progress(str(file_path), "https://example.invalid/airports.csv")
+    assert not file_path.exists()
+    infobox.assert_called_once()
+    assert "400" in infobox.call_args[0][2]
 
 
 @mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.No)
@@ -128,82 +158,209 @@ def test_get_downloaded_airports(mockbox):
         assert 'continent' in airports[0].keys()
 
 
-def test_get_available_airspaces():
+@mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.Yes)
+def test_update_airspace(mockbox, openaip_key):
+    """ all pages are downloaded, with the key from the keyring in the header """
     _cleanup_test_files()
-    airspaces = get_available_airspaces()
-    assert len(airspaces) > 0
+    with mock.patch("mslib.msui.utils.airdata.requests.get", side_effect=_pages([SOFIA_TMA], [SOFIA_CTR])) as get:
+        update_airspace(force_download=True, countries=["bg"])
+    assert [call.kwargs["params"] for call in get.call_args_list] == [
+        {"country": "BG", "page": 1, "limit": 1000}, {"country": "BG", "page": 2, "limit": 1000}]
+    assert all(call.kwargs["headers"] == {"x-openaip-api-key": "key-from-keyring"} for call in get.call_args_list)
+    # the key never goes into the URL
+    assert all(call.args == (airdata.OPENAIP_AIRSPACES_URL,) for call in get.call_args_list)
+    stored = json.loads((AIPDIR / "bg_asp.json").read_text())
+    assert [item["name"] for item in stored["items"]] == ["TMA 1 SOFIA 123.700", "CTR SOFIA"]
+    assert "_id" not in stored["items"][0]
 
 
 @mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.Yes)
-def test_update_airspace(mockbox):
-    with mock.patch("mslib.msui.utils.airdata.download_progress", _download_progress_airspace):
-        update_airspace(force_download=True, countries=["bg"])
-        example_file = AIPDIR / "bg_asp.xml"
-        assert example_file.exists()
-        text = example_file.read_text()
-        assert "<!-- For Testing ONLY -->" in text
+def test_get_airspaces(mockbox, openaip_key):
+    _cleanup_test_files()
+    with mock.patch("mslib.msui.utils.airdata.requests.get", side_effect=_pages([SOFIA_TMA, SOFIA_CTR])):
+        airspaces = get_airspaces(countries=["bg"])
+    assert airspaces == [
+        {"name": "TMA 1 SOFIA 123.700",
+         "polygon": [(22.4899253237031, 43.56620830068364), (22.79416666666667, 43.478611111111114),
+                     (23.09111111111111, 43.39222222222222), (22.4899253237031, 43.56620830068364)],
+         "top": 7.47,  # FL 245
+         "bottom": 2.59,  # 8500 ft
+         "country": "BG"},
+        {"name": "CTR SOFIA",
+         "polygon": [(23.2, 42.6), (23.5, 42.6), (23.5, 42.8), (23.2, 42.6)],
+         "top": 1.5,  # 1500 m
+         "bottom": 0.0,
+         "country": "BG"},
+    ]
+    # read from the file, no new download within 30 days
+    with mock.patch("mslib.msui.utils.airdata.requests.get") as get:
+        assert get_airspaces(countries=["bg"]) == airspaces
+    get.assert_not_called()
 
 
 @mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.No)
 def test_get_airspaces_no_data(mockbox):
-    """
-    In the test environment we start always in a fresh tmp dir, no data is available
-    once it is downloaded it is managed by airdata
-    """
+    """ no download allowed, no data """
     _cleanup_test_files()
-    airspaces = get_airspaces(countries=["bg"])
-    assert airspaces == []
+    with mock.patch("mslib.msui.utils.airdata.requests.get") as get:
+        assert get_airspaces(countries=["bg"]) == []
+    get.assert_not_called()
 
 
-@mock.patch("mslib.msui.utils.airdata.download_progress", _download_progress_airspace)
-@mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.Yes)
-def test_get_airspaces(mockbox):
-    """ We use a test file without the need for downloading to check handling """
-    # update_airspace would only update after 30 days
-    _cleanup_test_files()
-    airspaces = get_airspaces(countries=["bg"])
-    assert airspaces == [
-        {'top': 7.47,
-         'bottom': 2.59,
-         'country': 'BG',
-         'name': 'TMA 1 SOFIA 123.700',
-         'polygon': [(22.4899253237031, 43.56620830068364),
-                     (22.79416666666667, 43.478611111111114),
-                     (23.09111111111111, 43.39222222222222),
-                     (23.31277777777778, 43.32833333333333),
-                     (23.80777777777778, 43.151111111111106),
-                     (24.220555555555553, 43.09527777777778),
-                     (24.16333333333333, 42.705000000000005),
-                     (24.129444444444445, 42.66027777777778),
-                     (24.029444444444444, 42.52777777777778),
-                     (24.371111111111112, 42.37583333333333),
-                     (24.25583333333333, 42.23416666666667),
-                     (24.078055555555554, 42.31361111111111),
-                     (23.90694444444444, 42.30916666666666),
-                     (22.691666666666666, 42.269999999999996),
-                     (22.634999999999998, 42.882222222222225),
-                     (22.636388888888888, 42.87916666666667),
-                     (22.65694444444444, 42.88111111111111),
-                     (22.66722222222222, 42.87638888888889),
-                     (22.676944444444445, 42.86694444444444),
-                     (22.68166666666667, 42.86333333333334),
-                     (22.684722222222224, 42.87083333333334),
-                     (22.698888888888888, 42.88),
-                     (22.703888888888887, 42.88666666666666),
-                     (22.713055555555556, 42.88055555555555),
-                     (22.720555555555553, 42.88388888888889),
-                     (22.739444444444445, 42.88527777777778)]
-        }
-    ]
-
-
-@mock.patch("mslib.msui.utils.airdata.download_progress", _download_incomplete_airspace)
 @mock.patch("PyQt5.QtWidgets.QMessageBox.information")
 @mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.Yes)
-def test_get_airspaces_missing_data(mockbox, infobox):
-    """ We use a test file without the need for downloading to check handling """
-    # update_airspace would only update after 30 days
+def test_get_airspaces_missing_data(mockbox, infobox, openaip_key):
+    """ a country without airspaces """
     _cleanup_test_files()
-    airspaces = get_airspaces(countries=["bg"])
-    assert airspaces == []
-    infobox.assert_called_once_with(None, 'No Airspaces data in file:', 'bg_asp.xml')
+    with mock.patch("mslib.msui.utils.airdata.requests.get", side_effect=_pages([])):
+        assert get_airspaces(countries=["bg"]) == []
+    infobox.assert_called_once_with(None, 'No Airspaces data in file:', 'bg_asp.json')
+
+
+@mock.patch("PyQt5.QtWidgets.QMessageBox.information")
+@mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.No)
+def test_get_airspaces_broken_file(mockbox, infobox):
+    """ a file that can't be read doesn't crash msui; it is removed, so it is downloaded again (#3413) """
+    _cleanup_test_files()
+    file_path = AIPDIR / "bg_asp.json"
+    file_path.write_text(REQUESTER_PAYS_TEXT)
+    assert get_airspaces(countries=["bg"]) == []
+    assert not file_path.exists()
+    infobox.assert_called_once()
+    assert infobox.call_args[0][1] == "No Airspaces data in file:"
+
+
+@mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=("key-typed-in", True))
+@mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.Yes)
+def test_update_airspace_asks_for_key(mockbox, gettext, no_openaip_key):
+    """ without a key msui asks for it and stores it in the keyring """
+    _cleanup_test_files()
+    with mock.patch("mslib.msui.utils.airdata.requests.get", side_effect=_pages([SOFIA_TMA])) as get:
+        update_airspace(force_download=True, countries=["bg"])
+    gettext.assert_called_once()
+    assert gettext.call_args[0][3] == QtWidgets.QLineEdit.Password
+    assert get.call_args.kwargs["headers"] == {"x-openaip-api-key": "key-typed-in"}
+    assert keyring.get_password(OPENAIP_KEY_SERVICE, OPENAIP_KEY_USER) == "key-typed-in"
+    assert (AIPDIR / "bg_asp.json").exists()
+
+
+@mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=("", False))
+@mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.Yes)
+def test_update_airspace_key_cancelled(mockbox, gettext, no_openaip_key):
+    """ without a key nothing is downloaded """
+    _cleanup_test_files()
+    with mock.patch("mslib.msui.utils.airdata.requests.get") as get:
+        update_airspace(force_download=True, countries=["bg"])
+    get.assert_not_called()
+    assert not (AIPDIR / "bg_asp.json").exists()
+
+
+@pytest.mark.parametrize("status_code", [401, 403])
+@mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=("new-key", True))
+@mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.Yes)
+def test_update_airspace_key_rejected(mockbox, gettext, status_code, openaip_key):
+    """ a rejected key is asked for again and replaced """
+    _cleanup_test_files()
+    answers = [_response(status_code, {"message": "No authenticated user found.", "status": status_code})] + \
+        _pages([SOFIA_TMA])
+    with mock.patch("mslib.msui.utils.airdata.requests.get", side_effect=answers) as get:
+        update_airspace(force_download=True, countries=["bg"])
+    assert [call.kwargs["headers"]["x-openaip-api-key"] for call in get.call_args_list] == [
+        "key-from-keyring", "new-key"]
+    assert gettext.call_args[0][2].startswith(airdata.OPENAIP_KEY_REJECTED)
+    # the rejected key is not filled in again
+    assert gettext.call_args[0][4] == ""
+    assert keyring.get_password(OPENAIP_KEY_SERVICE, OPENAIP_KEY_USER) == "new-key"
+    assert (AIPDIR / "bg_asp.json").exists()
+
+
+@pytest.mark.parametrize("answer", [_response(500, "Internal Server Error"), _response(200, REQUESTER_PAYS_TEXT),
+                                    requests.exceptions.ConnectionError("unreachable")])
+@mock.patch("PyQt5.QtWidgets.QMessageBox.information")
+@mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.Yes)
+def test_update_airspace_download_failed(mockbox, infobox, answer, openaip_key):
+    """ a failed download keeps the file there is and says so """
+    _cleanup_test_files()
+    file_path = AIPDIR / "bg_asp.json"
+    file_path.write_text(json.dumps({"country": "BG", "items": [SOFIA_CTR]}))
+    with mock.patch("mslib.msui.utils.airdata.requests.get", side_effect=[answer]):
+        update_airspace(force_download=True, countries=["bg"])
+    infobox.assert_called_once()
+    assert infobox.call_args[0][1] == "Download failed"
+    assert json.loads(file_path.read_text())["items"] == [SOFIA_CTR]
+    assert not file_path.with_suffix(".part").exists()
+
+
+@pytest.mark.parametrize("typed, stored", [("  another-key ", "another-key"), ("", None)])
+def test_ask_openaip_api_key(typed, stored, openaip_key):
+    """ the key typed in replaces the stored one, an empty one removes it """
+    with mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=(typed, True)):
+        assert ask_openaip_api_key() == stored
+    assert keyring.get_keyring().passwords.get(OPENAIP_KEY_SERVICE + OPENAIP_KEY_USER) == stored
+    with mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=("ignored", False)):
+        assert ask_openaip_api_key() is None
+    assert keyring.get_keyring().passwords.get(OPENAIP_KEY_SERVICE + OPENAIP_KEY_USER) == stored
+
+
+def test_ask_openaip_api_key_shows_stored_key(openaip_key):
+    """ the stored key is filled in as **** (password echo), so OK keeps it """
+    with mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=("key-from-keyring", True)) as gettext:
+        assert ask_openaip_api_key() == "key-from-keyring"
+    assert gettext.call_args[0][3:] == (QtWidgets.QLineEdit.Password, "key-from-keyring")
+    assert keyring.get_password(OPENAIP_KEY_SERVICE, OPENAIP_KEY_USER) == "key-from-keyring"
+
+
+def test_ask_openaip_api_key_without_stored_key(no_openaip_key):
+    with mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=("", False)) as gettext:
+        assert ask_openaip_api_key() is None
+    assert gettext.call_args[0][3:] == (QtWidgets.QLineEdit.Password, "")
+
+
+def test_get_openaip_api_key(openaip_key):
+    assert get_openaip_api_key() == "key-from-keyring"
+    for missing in ["", "  ", None]:
+        with mock.patch("mslib.msui.utils.airdata.get_password_from_keyring", return_value=missing):
+            assert get_openaip_api_key() is None
+
+
+@mock.patch("PyQt5.QtWidgets.QInputDialog.getText", return_value=("key-typed-in", True))
+@mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.Yes)
+def test_update_airspace_without_keyring(mockbox, gettext):
+    """ without a usable keyring the key typed in is used for the download """
+    _cleanup_test_files()
+    no_keyring = keyring.errors.NoKeyringError("no keyring")
+    with mock.patch("keyring.get_credential", side_effect=no_keyring), \
+            mock.patch("keyring.set_password", side_effect=no_keyring), \
+            mock.patch("mslib.msui.utils.airdata.requests.get", side_effect=_pages([SOFIA_TMA])) as get:
+        assert get_openaip_api_key() is None
+        update_airspace(force_download=True, countries=["bg"])
+    assert get.call_args.kwargs["headers"] == {"x-openaip-api-key": "key-typed-in"}
+    assert (AIPDIR / "bg_asp.json").exists()
+
+
+@mock.patch("PyQt5.QtWidgets.QMessageBox.information")
+@mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.Yes)
+def test_update_airspace_redirect_not_followed(mockbox, infobox, openaip_key):
+    """ a redirect could send the key to another server; it is not followed """
+    _cleanup_test_files()
+    redirect = _response(302, "")
+    redirect.headers["Location"] = "https://elsewhere.invalid/airspaces"
+    with mock.patch("mslib.msui.utils.airdata.requests.get", side_effect=[redirect]) as get:
+        update_airspace(force_download=True, countries=["bg"])
+    assert get.call_count == 1
+    assert get.call_args.kwargs["allow_redirects"] is False
+    infobox.assert_called_once()
+    assert "redirect" in infobox.call_args[0][2]
+    assert not (AIPDIR / "bg_asp.json").exists()
+
+
+@pytest.mark.parametrize("broken", [
+    None,
+    {**SOFIA_CTR, "geometry": {"type": "Polygon", "coordinates": [[]]}},
+])
+@mock.patch("PyQt5.QtWidgets.QMessageBox.question", return_value=QtWidgets.QMessageBox.No)
+def test_get_airspaces_skips_broken_records(mockbox, broken):
+    """ a broken record (no mapping, empty polygon) is skipped, the others are drawn """
+    _cleanup_test_files()
+    (AIPDIR / "bg_asp.json").write_text(json.dumps({"country": "BG", "items": [broken, SOFIA_TMA]}))
+    assert [airspace["name"] for airspace in get_airspaces(countries=["bg"])] == ["TMA 1 SOFIA 123.700"]

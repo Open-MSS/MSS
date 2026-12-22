@@ -28,7 +28,7 @@ import pycountry
 from mslib.msui.qt5 import ui_airdata_dockwidget as ui
 from PyQt5 import QtWidgets, QtCore
 from mslib.msui.utils.config import save_settings_qsettings, load_settings_qsettings
-from mslib.msui.utils.airdata import get_available_airspaces, update_airspace, get_airports
+from mslib.msui.utils.airdata import ask_openaip_api_key, update_airspace, get_airports
 
 
 class AirdataDockwidget(QtWidgets.QWidget, ui.Ui_AirdataDockwidget):
@@ -38,10 +38,9 @@ class AirdataDockwidget(QtWidgets.QWidget, ui.Ui_AirdataDockwidget):
         self.view = view
         self.view.redrawn.connect(self.redraw_map)
 
-        code_to_name = {country.alpha_2.lower(): country.name for country in pycountry.countries}
-        self.cbAirspaces.addItems([f"{code_to_name.get(airspace[0].split('_')[0], 'Unknown')} "
-                                   f"{airspace[0].split('_')[0]}"
-                                   for airspace in get_available_airspaces()])
+        # openAIP has the airspaces by ISO 3166-1 alpha-2 country code
+        self.cbAirspaces.addItems(sorted(f"{country.name} {country.alpha_2.lower()}"
+                                         for country in pycountry.countries))
         self.cbAirportType.addItems(["small_airport", "medium_airport", "large_airport", "heliport", "balloonport",
                                      "seaplane_base", "closed"])
         self.cbAirportType.empty_text = "Click here to select airports..."
@@ -55,7 +54,8 @@ class AirdataDockwidget(QtWidgets.QWidget, ui.Ui_AirdataDockwidget):
 
         self.btDownload.clicked.connect(lambda: get_airports(True))
         self.btDownloadAsp.clicked.connect(lambda: update_airspace(True, [airspace.split(" ")[-1] for airspace in
-                                                                          self.cbAirspaces.currentData()]))
+                                                                          self.cbAirspaces.currentData()], self))
+        self.btOpenAIPKey.clicked.connect(lambda: ask_openaip_api_key(self))
         self.btApply.clicked.connect(self.redraw_map)
 
         self.cbAirspaces.currentTextChanged.connect(self.adjust_ui_airspaces)

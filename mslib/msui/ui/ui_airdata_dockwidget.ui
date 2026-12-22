@@ -146,6 +146,16 @@
        </property>
       </spacer>
      </item>
+     <item>
+      <widget class="QPushButton" name="btOpenAIPKey">
+       <property name="toolTip">
+        <string>Set, change or remove your personal openAIP API key, needed for downloading airspaces</string>
+       </property>
+       <property name="text">
+        <string>openAIP API key...</string>
+       </property>
+      </widget>
+     </item>
     </layout>
    </item>
    <item>
@@ -239,6 +249,22 @@
         </size>
        </property>
       </spacer>
+     </item>
+     <item>
+      <widget class="QLabel" name="lbOpenAIPKeyHint">
+       <property name="text">
+        <string>Create your API key at &lt;a href=&quot;https://www.openaip.net&quot;&gt;https://www.openaip.net&lt;/a&gt;</string>
+       </property>
+       <property name="textFormat">
+        <enum>Qt::RichText</enum>
+       </property>
+       <property name="openExternalLinks">
+        <bool>true</bool>
+       </property>
+       <property name="textInteractionFlags">
+        <set>Qt::LinksAccessibleByKeyboard|Qt::LinksAccessibleByMouse</set>
+       </property>
+      </widget>
      </item>
     </layout>
    </item>
