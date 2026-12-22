@@ -591,10 +591,9 @@ class ConfigurationEditorWindow(QtWidgets.QMainWindow, ui_conf.Ui_ConfigurationE
             self.statusbar.showMessage("No data found in the file")
             logging.debug("No data found in the file, using existing settings")
 
-    def _save_to_path(self, filename):
-        self.last_saved = self.json_model.serialize()
-        json_data = copy.deepcopy(self.last_saved)
-        save_data = copy.deepcopy(self.last_saved)
+    def _write_to_path(self, filename):
+        json_data = self.json_model.serialize()
+        save_data = copy.deepcopy(json_data)
 
         for key in json_data:
             if json_data[key] == default_options[key] or json_data[key] == {} or json_data[key] == []:
@@ -602,6 +601,11 @@ class ConfigurationEditorWindow(QtWidgets.QMainWindow, ui_conf.Ui_ConfigurationE
 
         # ToDo check errors keyword
         Path(filename).write_text(json.dumps(save_data, indent=4), encoding="utf8", errors="ignore")
+        return json_data
+
+    def _save_to_path(self, filename):
+        # last_saved is only set when writing didn't raise an error
+        self.last_saved = self._write_to_path(filename)
 
     def validate_data(self):
         epsg_check, dummy = self.problem_in_map_sections()
@@ -723,7 +727,7 @@ only an empty json file would be exported.\nDo you still want to continue?"""
 
         path = get_save_filename(self, "Export configuration", "msui_settings", "JSON files (*.json)")
         if path:
-            self._save_to_path(path)
+            self._write_to_path(path)
 
     def closeEvent(self, event):
         msg = ""
@@ -741,8 +745,9 @@ only an empty json file would be exported.\nDo you still want to continue?"""
                 QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
                 QtWidgets.QMessageBox.No)
             if ret == QtWidgets.QMessageBox.Yes:
+                # the window stays open unless saving succeeds, also when saving raises an error
+                event.ignore()
                 if not self.save_config():
-                    event.ignore()
                     return
         elif self.restart_on_save:
             ret = QtWidgets.QMessageBox.warning(
