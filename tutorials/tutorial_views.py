@@ -26,10 +26,13 @@
 import argparse
 import pyautogui as pag
 
-from tutorials.utils import (start, finish, msui_full_screen_and_open_first_view, create_tutorial_images,
-                             select_listelement, find_and_click_picture, zoom_in, type_and_key, move_window,
+from tutorials.utils import (start, msui_full_screen_and_open_first_view, create_tutorial_images,
+                             select_listelement, find_and_click_picture, find_and_click_picture_retry,
+                             type_and_key, move_window,
                              move_and_setup_layerchooser, show_other_widgets, add_waypoints_to_topview,
-                             switch_window, close_window)
+                             maximize_window, minimize_window, waypoint_screen_positions,
+                             zoom_out_map, add_waypoint_via_tableview, focus_msui_main_window,
+                             focus_window)
 from tutorials.utils.platform_keys import platform_keys
 from mslib.msui.utils.config import load_settings_qsettings
 
@@ -47,19 +50,55 @@ def automate_views():
 
     msui_full_screen_and_open_first_view()
 
+    # Use the "07 Europe (cyl)" map section for the whole demonstration
+    # (7 entries down from the default global).
+    find_and_click_picture('topviewwindow-00-global-cyl.png',
+                           'Map change dropdown could not be located on the screen')
+    select_listelement(7)
+
     pag.sleep(1)
     topview = load_settings_qsettings('topview', {"os_screen_region": (0, 0, 0, 0)})
-    # move topview on screen
-    x_drag_rel = 910
+    # Move the topview to the right side of the screen, keeping it fully visible.
+    # The window position persists across runs, so drag to an absolute target
+    # computed from the current position rather than a fixed offset -- a fixed
+    # offset accumulates run after run and eventually pushes it off the screen.
+    tv = topview["os_screen_region"]
+    screen_w = pag.size()[0]
+    target_x = (screen_w - tv[2] - 10) if tv[2] else 960
+    x_drag_rel = target_x - tv[0]
     y_drag_rel = -10
-    move_window(topview["os_screen_region"], x_drag_rel, y_drag_rel)
+    move_window(tv, x_drag_rel, y_drag_rel)
     create_tutorial_images()
     topview = load_settings_qsettings('topview', {"os_screen_region": (0, 0, 0, 0)})
     add_waypoints_to_topview(topview['os_screen_region'])
     # memorize last added point
     x1, y1 = pag.position()
 
-    # click on msui main
+    # Remove the two default waypoints (Nagpur and Delhi, in India). They lie
+    # outside the European demo-data region, so they would leave the side view
+    # cross-section half empty. They are not on the visible Europe map, so use a
+    # full-screen table view to delete them by row, then minimize it again.
+    # Open the table view via the main window's Views menu (entries: Top, Side,
+    # Table, Linear -> Table View is the 3rd). The menu bar sits at the very top
+    # of the screen, above the other windows; clicking it focuses the main window
+    # and opens the menu (no keyboard-focus dependency, no template needed).
+    pag.click(58, 11, duration=2)
+    pag.sleep(1)
+    select_listelement(3)
+    pag.sleep(2)
+    maximize_window()
+    create_tutorial_images()
+    _tab_remove_last_rows(2)
+    # In the same table session, append a named waypoint (Kiruna): it is resolved
+    # to its coordinates and added as the last row/waypoint of the flight track.
+    # Kiruna at 67.8 deg N lies north of the Europe map, so it is added via the
+    # table rather than a map click.
+    add_waypoint_via_tableview(name='Kiruna')
+    minimize_window()
+    pag.sleep(1)
+
+    # click on msui main again (the table view took the focus)
+    pag.moveTo(x1, y1, duration=1)
     pag.move(150, -150, duration=1)
     pag.click(interval=2)
     pag.sleep(1)
@@ -73,13 +112,22 @@ def automate_views():
     create_tutorial_images()
     sideview = load_settings_qsettings('sideview', {"os_screen_region": (0, 0, 0, 0)})
 
-    # move sideview on screen
-    x_drag_rel = -50
-    y_drag_rel = -30
-    move_window(sideview["os_screen_region"], x_drag_rel, y_drag_rel)
+    # Move the sideview to the left side of the screen so it is fully visible and
+    # not covered by the topview (which sits on the right). Drag to an absolute
+    # target computed from the current position so it does not drift over runs.
+    sv = sideview["os_screen_region"]
+    x_drag_rel = 10 - sv[0]
+    y_drag_rel = 150 - sv[1]
+    move_window(sv, x_drag_rel, y_drag_rel)
 
-    # this selects the next window in the window manager
-    switch_window(presses=2)
+    pag.keyDown('altleft')
+    # this selects the next window in the window manager on budgie and kde
+    pag.press('tab')
+    pag.keyUp('tab')
+    pag.press('tab')
+    pag.keyUp('tab')
+    pag.keyUp('altleft')
+    pag.sleep(1)
     topview = load_settings_qsettings('topview', {"os_screen_region": (0, 0, 0, 0)})
     pag.sleep(1)
 
@@ -88,7 +136,11 @@ def automate_views():
                            'Topview Server Layer not found',
                            region=topview["os_screen_region"])
     create_tutorial_images()
-    move_and_setup_layerchooser(topview["os_screen_region"], -171, -390, 10, 675)
+    # Drag the layer chooser down only far enough to clear the topview while keeping
+    # the whole layer list on screen. A larger drag (was 675) pushed the list off
+    # the bottom so only the first entry showed and the layer clicks below the
+    # Multilayering checkbox (y+70 / y+110) landed off-screen.
+    move_and_setup_layerchooser(topview["os_screen_region"], -171, -390, 10, 300)
 
     tvll_region = list(topview["os_screen_region"])
     tvll_region[3] = tvll_region[3] + 675
@@ -116,32 +168,15 @@ def automate_views():
 
     # Moving waypoints in Topview
     _tv_move_waypoints(topview["os_screen_region"], x1, y1)
-    x3, y3 = pag.position()
     pag.sleep(1)
 
-    # Deleting waypoints
-    find_and_click_picture('topviewwindow-del-wp.png',
-                           'Delete waypoints not found',
-                           region=topview["os_screen_region"])
-    pag.moveTo(x3, y3, duration=1)
-    pag.click(duration=1)
-    # Yes is default
-    pag.sleep(3)
-    pag.press(ENTER)
-    pag.sleep(2)
-    create_tutorial_images()
-    topview = load_settings_qsettings('topview', {"os_screen_region": (0, 0, 0, 0)})
-    pag.sleep(1)
-
-    find_and_click_picture('topviewwindow-00-global-cyl.png',
-                           'Projection 00-global-cyl not found',
-                           region=topview["os_screen_region"])
-    select_listelement(7)
-
-    # Zooming into the map
-    zoom_in('topviewwindow-zoom.png', 'Zoom button not found',
-            move=(155, 121), dragRel=(260, 110),
-            region=topview["os_screen_region"])
+    # Map stays on "07 Europe (cyl)". The flight track ends at Kiruna (67.8 N),
+    # which is north of the Europe map edge (65 N). The European waypoints are
+    # already in view, so to reveal Kiruna we ZOOM OUT (right mouse button),
+    # centered on the map so the view expands symmetrically northward (lat ~35..65
+    # -> ~27..73) and brings Kiruna into the map.
+    zoom_out_map('topviewwindow-zoom.png', 'topviewwindow-top-view.png',
+                 (690, 2, 905, 24), region=topview["os_screen_region"], factor=1.5)
     pag.sleep(2)
     create_tutorial_images()
     sideview = load_settings_qsettings('sideview', {"os_screen_region": (0, 0, 0, 0)})
@@ -160,14 +195,9 @@ def automate_views():
 
     _sv_layers(sideview["os_screen_region"], tvll_region)
 
-    find_and_click_picture('sideviewwindow-valid.png',
-                           'Sideview Window not found',
-                           region=sideview["os_screen_region"])
-    x, y = pag.position()
-    pag.click(x + 200, y, interval=1)
-    pag.move(0, 80, duration=1)
-    pag.press(ENTER)
-
+    # The cloud-cover layer loads at its default valid time (the first one,
+    # 2012-10-17T12:00:00Z); _sv_adjust_altitude uses that rendering as a visual
+    # anchor, so we keep the default rather than stepping the WMS time control.
     create_tutorial_images()
     sideview = load_settings_qsettings('sideview', {"os_screen_region": (0, 0, 0, 0)})
     pag.sleep(1)
@@ -180,10 +210,16 @@ def automate_views():
 
     # Closing list layer of sideview and topview to make screen a little less congested.
     pag.click(ll_sv_x, ll_sv_y, duration=2)
-    close_window()
+    pag.hotkey('altleft', 'f4')
+    pag.sleep(1)
+    pag.press('left')
+    pag.press(ENTER)
 
     pag.click(ll_tov_x, ll_tov_y, duration=2)
-    close_window()
+    pag.hotkey('altleft', 'f4')
+    pag.sleep(1)
+    pag.press('left')
+    pag.press(ENTER)
 
     # Table View
     # Opening Table View
@@ -191,58 +227,84 @@ def automate_views():
     pag.click(duration=1)
 
     pag.sleep(1)
-    pag.hotkey(CTRL, 't')
+    pag.hotkey('ctrl', 't')
     pag.sleep(2)
 
     create_tutorial_images()
     tableview = load_settings_qsettings('tableview', {"os_screen_region": (0, 0, 0, 0)})
-    # move tableview on screen
-    x_drag_rel = 250
-    y_drag_rel = 687
-    move_window(tableview["os_screen_region"], x_drag_rel, y_drag_rel)
+    # Move the table view down/right but keep it fully on screen -- do not push
+    # it past the lower boundary (a fixed +687 drag ran it off the bottom, so its
+    # controls became unreachable).
+    tv = tableview["os_screen_region"]
+    screen_w, screen_h = pag.size()
+    if tv[2] and tv[3]:
+        x_drag_rel = min(250, screen_w - 10 - tv[2] - tv[0])
+        y_drag_rel = min(687, screen_h - 50 - tv[3] - tv[1])
+    else:
+        x_drag_rel, y_drag_rel = 250, 0
+    move_window(tv, x_drag_rel, y_drag_rel)
 
     show_other_widgets()
 
     # pag.dragRel(None, -450, duration=2)
-    tv_x, tv_y = pag.position()
-    pag.click(tv_x, tv_y)
-    pag.sleep(1)
-    tableview = load_settings_qsettings('tableview', {"os_screen_region": (0, 0, 0, 0)})
-    pag.sleep(1)
-    create_tutorial_images()
+    # Deferred: re-open the table view here (fullscreen, then minimize) to walk
+    # through clone/insert/delete/reverse before the linear view. Disabled for now.
+    # tv_x, tv_y = pag.position()
+    # pag.click(tv_x, tv_y)
+    # pag.sleep(1)
+    # tableview = load_settings_qsettings('tableview', {"os_screen_region": (0, 0, 0, 0)})
+    # pag.sleep(1)
+    # create_tutorial_images()
     # Locating the selecttoopencontrol for tableview to perform operations
-    find_and_click_picture('tableviewwindow-select-to-open-control.png',
-                           'Tableview select to open control not found',
-                           region=tableview["os_screen_region"])
+    # find_and_click_picture('tableviewwindow-select-to-open-control.png',
+    #                        'Tableview select to open control not found',
+    #                        region=tableview["os_screen_region"])
     # explaining the tableview
-    x, xoffset, y = _tab_add_data()
-    _tab_clone(tableview["os_screen_region"], x, y, xoffset)
-    _tab_insert(tableview["os_screen_region"], x, y, xoffset)
-    _tab_delete(tableview["os_screen_region"], x, y)
-    _tab_reverse(tableview["os_screen_region"])
+    # x, xoffset, y = _tab_add_data()
+    # _tab_clone(tableview["os_screen_region"], x, y, xoffset)
+    # _tab_insert(tableview["os_screen_region"], x, y, xoffset)
+    # _tab_delete(tableview["os_screen_region"], x, y)
+    # _tab_reverse(tableview["os_screen_region"])
 
     # Closing Table View to make space on screen
-    pag.click(tv_x, tv_y, duration=1)
-    close_window()
+    # pag.click(tv_x, tv_y, duration=1)
+    # pag.hotkey('altleft', 'f4')
+    # pag.sleep(1)
+    # pag.press('left')
+    # pag.sleep(1)
+    # pag.press('enter')
 
-    # Opening Linear View
+    # Opening Linear View. Raise the main window first so Ctrl+L reaches it: the
+    # table view can sit on top and cover the menu bar, and a blind focus click (or
+    # a fixed menu-bar click) then lands on that view, so Ctrl+L goes nowhere and the
+    # Linear View never opens -- its os_screen_region then stays (0,0,0,0) and the
+    # server-layer find below has no window to search.
     pag.sleep(1)
-    pag.move(0, 400, duration=1)
-    pag.click(interval=1)
+    focus_msui_main_window()
     pag.hotkey(CTRL, 'l')
-    pag.sleep(1)
+    pag.sleep(2)
 
     create_tutorial_images()
     linearview = load_settings_qsettings('linearview', {"os_screen_region": (0, 0, 0, 0)})
 
-    # move linearview on screen
+    # Move the linear view down but keep it fully on screen (do not push it past
+    # the lower boundary).
+    lv = linearview["os_screen_region"]
+    screen_w, screen_h = pag.size()
+    if lv[3]:
+        y_drag_rel = min(630, screen_h - 50 - lv[3] - lv[1])
+    else:
+        y_drag_rel = 0
     x_drag_rel = 0
-    y_drag_rel = 630
 
-    move_window(linearview["os_screen_region"], x_drag_rel, y_drag_rel)
+    move_window(lv, x_drag_rel, y_drag_rel)
 
     show_other_widgets()
 
+    # show_other_widgets cycles the window stack and can leave another view on top of
+    # the linear view, so its server layer button is neither captured nor found.
+    # Raise the linear view to the front before capturing and searching it.
+    focus_window('Linear View', exact=False)
     lv_x, lv_y = pag.position()
     create_tutorial_images()
     linearview = load_settings_qsettings('linearview', {"os_screen_region": (0, 0, 0, 0)})
@@ -256,12 +318,17 @@ def automate_views():
     create_tutorial_images()
     move_and_setup_layerchooser(linearview["os_screen_region"], -171, -390, 900, 100)
 
-    create_tutorial_images()
-
     # Selecting Some Layers in Linear wms section
     gap = 32
-    find_and_click_picture('multilayersdialog-multilayering.png', 'Multilayer not found',
-                           bounding_box=(18, 0, 95, 20))
+    # Locate the Multilayering checkbox (full-screen: the layer-list dialog is its
+    # own window, moved right of the linear view). Its checked/focus state varies
+    # between the grabbed template and the live dialog, so an exact match drops to
+    # ~0.81; match at a lower confidence (the distinctive "Multilayering" label
+    # keeps the real checkbox the top hit) and retry while the asynchronously
+    # loaded capabilities settle. regenerate=False avoids a Ctrl+F right before the
+    # find (which would re-render the dialog mid-match).
+    find_and_click_picture_retry('multilayersdialog-multilayering.png', 'Multilayer not found',
+                                 regenerate=False, confidence=0.7)
     x, y = pag.position()
     # unselect multilayer
     pag.click(x, y)
@@ -283,15 +350,27 @@ def automate_views():
     # CLosing Linear View Layer List
     pag.click(x, y, duration=2)
     pag.sleep(1)
-    close_window(confirm=False)
+    pag.hotkey('altleft', 'f4')
 
     # Clicking on Linear View  Window Head
     pag.click(lv_x, lv_y, duration=1)
 
     print("\nAutomation is over for this tutorial. Watch next tutorial for other functions.")
 
-    # Close Everything!
-    finish(close_widgets=4)
+    # Close the application. finish() clicks the Yes button by image match, which
+    # the close-confirmation box can defeat when it renders empty (bug #3403), so
+    # the app can stay open or the click is unreliable / not captured. Instead raise
+    # the main window (the views can cover its menu bar) and close it with Alt+F4:
+    # its "Do you want to close the Mission Support System application?" box (Yes/No,
+    # default No) closes all open views on Yes. Drive it by keyboard (Left -> Yes,
+    # Enter), with pauses so the confirmation is visible in the recording.
+    focus_msui_main_window()
+    pag.hotkey('alt', 'f4')
+    pag.sleep(2)
+    pag.press('left')
+    pag.sleep(1)
+    pag.press(ENTER)
+    pag.sleep(3)
 
 
 def _sv_layers(os_screen_region, tvll_region):
@@ -355,6 +434,34 @@ def _tab_reverse(os_screen_region):
     for _ in range(3):
         pag.click(x1, y1, duration=1)
         pag.sleep(1.5)
+
+
+def _tab_remove_last_rows(count):
+    """
+    Delete the last *count* waypoint rows in the maximized table view.
+
+    Used to remove the default Nagpur/Delhi waypoints (Location column), which
+    are the last two rows and lie outside the European demo-data region. The
+    bottom row is selected and deleted *count* times (the next deletion targets
+    the new bottom row).
+    """
+    for _ in range(count):
+        # A click at the very top hits the column header, so click ~50 px lower
+        # to land on a data row (selecting it), then press Down repeatedly to move
+        # the selection to the last row (it clamps at the bottom). Slow, with
+        # pauses, so a viewer can follow what is being selected/deleted.
+        pag.moveTo(200, 120, duration=2)
+        pag.click(duration=1)
+        pag.sleep(1)
+        pag.press('down', presses=10, interval=0.3)
+        pag.sleep(2)
+        # Move to the delete button and remove the selected (last) row.
+        find_and_click_picture('tableviewwindow-delete-selected.png',
+                               'Delete selected button not found', duration=2)
+        pag.sleep(2)
+        # confirm the deletion
+        pag.press(ENTER)
+        pag.sleep(2)
 
 
 def _tab_delete(os_screen_region, x, y):
@@ -520,30 +627,50 @@ def _sv_add_waypoints(os_screen_region):
 
 def _sv_adjust_altitude(os_screen_region):
     """
-    Adjusts the altitude of sideview waypoints.
+    Raise waypoints 1, 2 and 3 into the upper region (higher altitude / lower
+    pressure) of the side view, leaving the first and last waypoints (the
+    departure and arrival airports) on the ground for a realistic flight profile.
 
     Parameters:
     - os_screen_region: The screen region where sideview is located
 
     Returns: None
     """
-    # smaller region, seems the widget covers a bit the content
-    pic_name = ('sideviewwindow-cloud-cover-0-1-vertical-section-valid-2012-10-18t06-00-00z-'
-                'initialisation-2012-10-17t12-00-00z.png')
-    # pic = picture(pic_name, bounding_box=(20, 20, 60, 300))
-    find_and_click_picture('sideviewwindow-mv-wp.png',
-                           'Sideview move wp not found',
+    # Detect the dots on the default (layer-free) profile image: its plot canvas
+    # is saved under the axes title, so once the cloud-cover layer loads the live
+    # plot is written under the *layer* name and this file is left untouched --
+    # keeping the three waypoints as clean salmon dots (the WMS colormap contains
+    # salmon-ish pixels that would otherwise swamp the detection). The waypoints
+    # do not move between its capture and here, so the image coordinates are still
+    # valid.
+    view = 'sideviewwindow-vertical-flight-profile.png'
+    create_tutorial_images()
+    pag.sleep(1)
+    # The dots sit on the data area at ~1000 hPa, so their background flips once
+    # the WMS layer paints -- matching the salmon dots on screen directly is racy.
+    # Anchor instead on the x-axis (lon/lat) labels, which sit *below* the data
+    # area and are never covered by the layer (and unchanged whether or not it
+    # loaded), to map the detected dot image-coords onto the screen by a reliable
+    # translation.
+    points = waypoint_screen_positions(view, (40, 338, 360, 378), region=os_screen_region)
+    # Move waypoints 1, 2, 3 (cruise) up, leaving the first and last waypoints
+    # (departure/arrival airports) on the ground. The detected dots run left to
+    # right in waypoint order. The last waypoint is reliably the rightmost dot, so
+    # always drop it; the first waypoint (0) sits at the left edge and is sometimes
+    # not detected as a dot, so drop the first dot only when all five were found.
+    if len(points) >= 5:
+        points = points[1:-1]
+    else:
+        points = points[:-1]
+    points = points[:3]
+    # Activate the move-waypoint tool and drag each waypoint up into the upper
+    # region (lower pressure / higher altitude).
+    find_and_click_picture('sideviewwindow-mv-wp.png', 'Sideview move wp not found',
                            region=os_screen_region)
-    find_and_click_picture(pic_name, bounding_box=(187, 300, 206, 312))
-    # adjust altitude of sideview waypoints
-    px, py = pag.position()
-    offsets = [0, 60, 93]
-
-    for offset in offsets:
-        pag.click(px + offset, py, interval=2)
-        pag.moveTo(px + offset, py, duration=1)
-        pag.dragTo(px + offset, py - offset - 50, duration=5, button='left')
-        pag.click(interval=2)
+    for (x, y), up in zip(points, [150, 190, 230]):
+        pag.moveTo(x, y, duration=1)
+        pag.dragTo(x, y - up, duration=2, button='left')
+        pag.sleep(1)
 
 
 def _tv_add_waypoints(os_screen_region):
@@ -573,4 +700,4 @@ if __name__ == '__main__':
     parser.add_argument("--no-dry-run", action="store_false", dest="dry_run",
                         help="default: no recording")
     args = parser.parse_args()
-    start(target=automate_views, duration=args.duration, dry_run=args.dry_run)
+    start(target=automate_views, duration=args.duration, dry_run=args.dry_run, mswms=True)

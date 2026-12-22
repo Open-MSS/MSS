@@ -42,10 +42,8 @@ def automate_hexagoncontrol():
     pag.sleep(5)
     msui_full_screen_and_open_first_view()
 
-    # Changing map to Global
-    find_and_click_picture('topviewwindow-00-global-cyl.png',
-                           "Map change dropdown could not be located on the screen")
-    select_listelement(7)
+    # Keep the default "00 global (cyl)" map section: the hexagon control demo is
+    # shown on the global map (do not switch to Europe).
     # Zooming into the map
     zoom_in('topviewwindow-zoom.png', 'Zoom button could not be located on the screen',
             move=(379, 205), dragRel=(70, 75))
@@ -64,12 +62,14 @@ def automate_hexagoncontrol():
     tableview = load_settings_qsettings('tableview', {"os_screen_region": (0, 0, 0, 0)})
     create_tutorial_images()
 
-    # Entering Centre Latitude and Centre Longitude of Delhi around which hexagon will be drawn
-    find_and_click_picture('tableviewwindow-0-00-degn.png',
+    # Entering Centre Latitude and Centre Longitude of Delhi around which hexagon will be drawn.
+    # The numeric field images are named after the displayed value, which depends on the
+    # locale's decimal separator (comma: 000-degn, dot: 0-00-degn); both names are tried.
+    find_and_click_picture(('tableviewwindow-000-degn.png', 'tableviewwindow-0-00-degn.png'),
                            '0.00 degN not found',
                            region=tableview["os_screen_region"])
     type_and_key('28.57')
-    find_and_click_picture('tableviewwindow-0-00-dege.png',
+    find_and_click_picture(('tableviewwindow-000-dege.png', 'tableviewwindow-0-00-dege.png'),
                            '0.00 degE not found',
                            region=tableview["os_screen_region"])
     type_and_key('77.10')
@@ -78,7 +78,7 @@ def automate_hexagoncontrol():
                            region=tableview["os_screen_region"])
 
     # Changing the Radius of the hexagon
-    find_and_click_picture('tableviewwindow-200-00-km.png', '200 km not found',
+    find_and_click_picture(('tableviewwindow-20000-km.png', 'tableviewwindow-200-00-km.png'), '200 km not found',
                            region=tableview["os_screen_region"])
     type_and_key('500.00')
     create_tutorial_images()
@@ -91,7 +91,7 @@ def automate_hexagoncontrol():
                            region=tableview["os_screen_region"])
 
     # Changing the angle of first point of the hexagon
-    find_and_click_picture('tableviewwindow-0-00-deg.png', '0.00 deg not found',
+    find_and_click_picture(('tableviewwindow-000-deg.png', 'tableviewwindow-0-00-deg.png'), '0.00 deg not found',
                            region=tableview["os_screen_region"])
     type_and_key('90.00')
 
@@ -100,7 +100,7 @@ def automate_hexagoncontrol():
 
     create_tutorial_images()
     # Changing to a different angle of first point
-    find_and_click_picture('tableviewwindow-90-00-deg.png', '90.00 deg not found',
+    find_and_click_picture(('tableviewwindow-9000-deg.png', 'tableviewwindow-90-00-deg.png'), '90.00 deg not found',
                            region=tableview["os_screen_region"])
     type_and_key('120.00')
 
@@ -126,11 +126,17 @@ def _remove_hexagon():
 
 
 def _arrange_open_app_windows():
-    # Relocating Tableview by performing operations on table view
+    # Relocating Tableview by performing operations on table view. Move it down to
+    # expose the main window above it, but keep it fully on screen -- bottom-align
+    # it with a margin so its control dropdown and the Hexagon Control dock stay
+    # visible. A fixed large drop pushed the bottom off a 1080-high screen, so the
+    # dock (and the "select to open control" dropdown) could no longer be located.
     tableview = load_settings_qsettings('tableview', {"os_screen_region": (0, 0, 0, 0)})
-    x_drag_rel = 250
-    y_drag_rel = 687
-    move_window(tableview["os_screen_region"], x_drag_rel, y_drag_rel)
+    tv = tableview["os_screen_region"]
+    if tv[2] and tv[3]:
+        screen_h = pag.size()[1]
+        target_y = max(40, screen_h - tv[3] - 50)
+        move_window(tv, 250, target_y - tv[1])
     tableview = load_settings_qsettings('tableview', {"os_screen_region": (0, 0, 0, 0)})
     find_and_click_picture('tableviewwindow-select-to-open-control.png',
                            'select to open control not found',

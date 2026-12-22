@@ -22,11 +22,13 @@
     limitations under the License.
 """
 import argparse
+import sys
 import pyautogui as pag
 
-from tutorials.utils import (start, finish, msui_full_screen_and_open_first_view,
+from tutorials.utils import (close_window, start, msui_full_screen_and_open_first_view,
                              create_tutorial_images, select_listelement, find_and_click_picture, zoom_in,
-                             add_waypoints_to_topview)
+                             add_waypoints_to_topview, move_and_setup_layerchooser, move_window,
+                             focus_msui_main_window, focus_window)
 from tutorials.utils.platform_keys import platform_keys
 from mslib.msui.utils.config import load_settings_qsettings
 
@@ -43,8 +45,26 @@ def automate_rs():
 
     msui_full_screen_and_open_first_view()
 
+    # Switch to the "07 Europe (cyl)" map. Clicking the map dropdown focuses the
+    # topview and saves its geometry, so os_screen_region below is valid -- read
+    # straight after opening (with a fresh config) it would still be (0, 0, 0, 0),
+    # which breaks every region-scoped find.
+    find_and_click_picture('topviewwindow-00-global-cyl.png',
+                           'Map change dropdown could not be located on the screen')
+    select_listelement(7)
+    pag.sleep(1)
     topview = load_settings_qsettings('topview', {"os_screen_region": (0, 0, 0, 0)})
+    # Move the topview to the top-left so the layer chooser can sit to its right.
+    tv = topview["os_screen_region"]
+    if tv[2]:
+        move_window(tv, 10 - tv[0], 30 - tv[1])
+        pag.sleep(1)
+        topview = load_settings_qsettings('topview', {"os_screen_region": (0, 0, 0, 0)})
     os_screen_region = topview["os_screen_region"]
+
+    # Load a WMS layer as a backdrop for the remote sensing demo (needs the local
+    # mswms demo server, started via start(mswms=True)).
+    _load_wms_layer(topview)
 
     _open_remote_sensing_widget(os_screen_region)
     add_waypoints_to_topview(os_screen_region)
@@ -60,7 +80,51 @@ def automate_rs():
 
     print("\nAutomation is over for this tutorial. Watch next tutorial for other functions.")
 
-    finish(close_widgets=2)
+    # Close the application (keyboard-driven, robust to the empty-render bug #3403):
+    # raise the main window, Alt+F4, move focus to Yes (Left) and activate with Space
+    # (Enter would fire the default No).
+    focus_msui_main_window()
+    # Alt+F4 does nothing on macOS; quit the application with Command+Q there.
+    if sys.platform == 'darwin':
+        pag.hotkey('command', 'q')
+    else:
+        pag.hotkey('alt', 'f4')
+    pag.sleep(2)
+    pag.press('left')
+    pag.sleep(1)
+    pag.press('space')
+    pag.sleep(3)
+
+
+def _load_wms_layer(topview):
+    # Open the WMS layer chooser via the topview's Server/Layer button and select one
+    # layer as a backdrop, then close the chooser so it does not cover the remote
+    # sensing controls. Mirrors the wms tutorial's layer setup.
+    find_and_click_picture('topviewwindow-server-layer.png',
+                           'Topview Server Layer not found',
+                           region=topview["os_screen_region"])
+    create_tutorial_images()
+    tv = topview["os_screen_region"]
+    # Drag the chooser to just right of the top-left topview so both stay visible.
+    move_and_setup_layerchooser(tv, -171, -390, 0, 0, drag_to=(tv[0] + tv[2] + 600, 45))
+    # Get capabilities is slow (~20 s, shown by a modal "retrieving wms
+    # capabilities" dialog); wait for it to finish and the layer list to populate
+    # before selecting a layer, otherwise the click lands on the still-empty list.
+    pag.sleep(30)
+    create_tutorial_images()
+    # The first layer (Divergence and Geopotential Height) is the active layer in the
+    # WMS dock by default; retrieve it to actually display it on the map (GetMap).
+    # Selecting/highlighting a layer alone does not load it.
+    find_and_click_picture('topviewwindow-retrieve.png', 'Retrieve button not found',
+                           region=topview["os_screen_region"])
+    pag.sleep(5)
+    create_tutorial_images()
+    # Close the layer chooser (the "Layer List" window) so it does not cover the
+    # remote sensing controls. Raise it first (the retrieve click moved focus to the
+    # dock) so Alt+F4 lands on it.
+    focus_window('Layer List', exact=False)
+    close_window(confirm=False)
+    pag.sleep(2)
 
 
 def _open_remote_sensing_widget(os_screen_region):
@@ -196,4 +260,4 @@ if __name__ == '__main__':
     parser.add_argument("--no-dry-run", action="store_false", dest="dry_run",
                         help="default: no recording")
     args = parser.parse_args()
-    start(target=automate_rs, duration=args.duration, dry_run=args.dry_run)
+    start(target=automate_rs, duration=args.duration, dry_run=args.dry_run, mswms=True)
