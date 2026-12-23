@@ -27,6 +27,7 @@
 import json
 from pathlib import Path
 
+import pytest
 import mock
 from PyQt5 import QtCore, QtWidgets
 from mslib.msui import editor
@@ -49,12 +50,12 @@ def test_import_config_reports_ignored_entries(qtbot, tmp_path):
         window.close()
 
 
-def _editor_with_change(tmp_path):
+def _editor_with_change(tmp_path, key="num_interpolation_points", value=30):
     """
     An editor window that saves to tmp_path, with one value changed by an import
     """
     import_file = tmp_path / "import.json"
-    import_file.write_text('{"num_interpolation_points": 30}')
+    import_file.write_text(json.dumps({key: value}))
     window = editor.ConfigurationEditorWindow()
     window.path = str(tmp_path / "msui_settings.json")
     with mock.patch("mslib.msui.editor.get_open_filename", return_value=str(import_file)):
@@ -99,6 +100,66 @@ def test_save_config_and_restart(qtbot, tmp_path):
     assert window.restart_on_save is False
     assert not window.isVisible()
     assert not window.check_modified()
+
+
+# the real function: the qtbot fixture replaces it by a mock while a test runs
+SHOW_WARNING = QtWidgets.QMessageBox.warning
+
+
+def _close_and_answer(window, answer):
+    """
+    Close the window, call answer with the message box of the closing question, and return whether it closed
+    """
+    def answer_question():
+        box = QtWidgets.QApplication.activeModalWidget()
+        if isinstance(box, QtWidgets.QMessageBox):
+            try:
+                answer(box)
+            finally:
+                # ends the question in any case, so that the test can fail but not hang
+                box.done(0)
+
+    timer = QtCore.QTimer()
+    timer.timeout.connect(answer_question)
+    timer.start(50)
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", side_effect=SHOW_WARNING) as m:
+        closed = window.close()
+    timer.stop()
+    assert m.call_count == 1
+    return closed
+
+
+@pytest.mark.parametrize("key, value", [
+    ("num_interpolation_points", 30),
+    ("default_WMS", ["https://wms-server-url.com"]),
+    ("filepicker_default", "invalid"),
+])
+def test_dismiss_closing_question(qtbot, tmp_path, key, value):
+    """
+    The X of the closing question keeps the editor and its changes, for a changed, a dummy and an invalid value.
+    Only No discards them (#3432)
+    """
+    window = _editor_with_change(tmp_path, key, value)
+    window.show()
+    assert not _close_and_answer(window, lambda box: box.close())
+    assert window.isVisible()
+    assert window.json_model.serialize()[key] == value
+
+    assert _close_and_answer(window, lambda box: box.button(QtWidgets.QMessageBox.No).click())
+    assert not window.isVisible()
+    assert not Path(window.path).exists()
+
+
+def test_save_config_with_dummy_value(qtbot, tmp_path):
+    """
+    Saving a dummy value asks first. The question names what is gray in the editor, the option (#3431)
+    """
+    window = _editor_with_dummy_value(tmp_path)
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.No) as m:
+        assert window.save_config() is False
+    assert m.call_count == 1
+    assert m.call_args[0][2].startswith("Dummy values detected (options highlighted in gray)\n")
+    assert not Path(window.path).exists()
 
 
 def test_save_config_declined(qtbot, tmp_path):
