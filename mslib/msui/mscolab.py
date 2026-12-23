@@ -1926,7 +1926,7 @@ class MscolabMergeWaypointsDialog(QDialog, merge_wp_ui.Ui_MergeWaypointsDialog):
     def handle_selection(self, selected, deselected, wp_model, wp_dict):
         len_selected = len(selected.indexes())
         len_deselected = len(deselected.indexes())
-        columns = self.localWaypointsTable.model().columnCount()
+        columns = wp_model.columnCount()
 
         for index in range(0, len_selected, columns):
             row = selected.indexes()[index].row()
