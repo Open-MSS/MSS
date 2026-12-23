@@ -690,7 +690,11 @@ class LinearViewPlotter(ViewPlotter):
 
     def clear_figure(self):
         logging.debug("path of linear view has changed.. removing invalidated plots")
+        # clf() removes the title too, the name of the flight track. The autoplot doesn't set one.
+        title = self.fig._suptitle
         self.fig.clf()
+        if title is not None:
+            self.fig.suptitle(title.get_text(), x=0.95, ha='right')
         self.ax = self.fig.add_subplot(111, zorder=99)
         self.ax.figure.patch.set_visible(False)
         self.vertical_lines = []
@@ -735,9 +739,7 @@ class LinearViewPlotter(ViewPlotter):
             raise NotImplementedError
 
     def draw_image(self, xmls, colors=None, scales=None):
-        title = self.fig._suptitle.get_text()
         self.clear_figure()
-        self.fig.suptitle(title, x=0.95, ha='right')
         offset = 40
         self.ax.patch.set_visible(False)
 

@@ -31,7 +31,7 @@ from PyQt5 import QtTest, QtCore, QtWidgets
 from mslib.msui import flighttrack as ft
 import mslib.msui.linearview as tv
 from mslib.msui.msui import MSUIMainWindow
-from mslib.msui.viewplotter import _DEFAULT_SETTINGS_LINEARVIEW
+from mslib.msui.viewplotter import _DEFAULT_SETTINGS_LINEARVIEW, LinearViewPlotter
 from mslib.msui.utils.config import config_loader
 from tests.utils import lsec_xml
 
@@ -52,6 +52,15 @@ class Test_MSS_LV_Options_Dialog:
 
     def test_get(self):
         self.window.get_settings()
+
+
+def test_plotter_draws_image_without_title():
+    """
+    The autoplot uses the plotter without a title for the figure
+    """
+    plotter = LinearViewPlotter()
+    plotter.draw_image([lsec_xml(lats=[40., 60.], lons=[25., -10.], values=("42", "13"))])
+    assert len(plotter.ax.lines) == 1
 
 
 class Test_MSSLinearViewWindow:
@@ -172,6 +181,18 @@ class Test_LinearViewWMS:
         QtTest.QTest.keyClicks(self.wms_control.multilayers.cbWMS_URL, url)
         with qtbot.wait_signal(self.wms_control.cpdlg.canceled, timeout=WMS_REQUEST_TIMEOUT_MS):
             QtTest.QTest.mouseClick(self.wms_control.multilayers.btGetCapabilities, QtCore.Qt.LeftButton)
+
+    def test_server_getmap_after_remove(self, qtbot):
+        """
+        "remove" keeps the title of the figure, the name of the flight track, and the next image is displayed
+        """
+        figure = self.window.mpl.canvas.plotter.fig
+        figure.suptitle("example flight")
+        self.query_server(qtbot, self.url)
+        QtTest.QTest.mouseClick(self.wms_control.btClearMap, QtCore.Qt.LeftButton)
+        with qtbot.wait_signal(self.wms_control.image_displayed, timeout=WMS_REQUEST_TIMEOUT_MS):
+            QtTest.QTest.mouseClick(self.wms_control.btGetMap, QtCore.Qt.LeftButton)
+        assert figure._suptitle.get_text() == "example flight"
 
     def test_server_getmap(self, qtbot):
         """
