@@ -33,6 +33,7 @@ import pytest
 import hashlib
 import urllib
 import socket
+import threading
 from xml.sax.saxutils import quoteattr
 from PyQt5 import QtCore, QtTest, QtWidgets
 from mslib.msui import flighttrack as ft
@@ -399,19 +400,37 @@ class Test_HSecWMSControlWidget(WMSControlWidgetSetup):
         with pytest.raises(ValueError):
             window.secs_from_timestep("Wrong")
 
-    @pytest.mark.skip("Has a race condition where the abort might not happen fast enough")
     def test_server_abort_getmap(self, qtbot):
         """
         assert that an aborted getmap call does not change the displayed image
         """
         self.query_server(qtbot, self.url)
-        with qtbot.wait_signal(self.window.image_displayed):
-            QtTest.QTest.mouseClick(self.window.btGetMap, QtCore.Qt.LeftButton)
-            QtTest.QTest.keyClick(self.window.pdlg, QtCore.Qt.Key_Enter)
+        fetcher = self.window.fetcher
+        real_fetch_map = fetcher.fetch_map
+        release = threading.Event()
+
+        def fetch_map(*args, **kwargs):
+            img = real_fetch_map(*args, **kwargs)
+            assert release.wait(WMS_REQUEST_TIMEOUT_MS / 1000)
+            return img
+
+        # The GUI handles finished before the test's slot, connected here after continue_retrieve_image.
+        with mock.patch.object(fetcher, "fetch_map", fetch_map), \
+                qtbot.wait_signal(fetcher.finished, timeout=WMS_REQUEST_TIMEOUT_MS) as finished:
+            try:
+                QtTest.QTest.mouseClick(self.window.btGetMap, QtCore.Qt.LeftButton)
+                qtbot.wait_until(self.window.pdlg.isVisible, timeout=WMS_REQUEST_TIMEOUT_MS)
+                self.window.pdlg.cancel()
+                assert self.window.pdlg.wasCanceled()
+            finally:
+                release.set()
+
+        images = finished.args[0]
+        assert images and images[0] is not None
+        assert finished.args[-1] == self.window.expected_img
         assert self.view.draw_image.call_count == 0
         assert self.view.draw_legend.call_count == 0
         assert self.view.draw_metadata.call_count == 0
-        self.view.reset_mock()
 
     def test_server_getmap(self, qtbot):
         """
