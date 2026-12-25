@@ -27,6 +27,7 @@
 import mock
 from tests._test_msui.test_mscolab_merge_waypoints import Test_Mscolab_Merge_Waypoints
 from mslib.msui import flighttrack as ft
+from mslib.msui.mscolab import MscolabMergeWaypointsDialog
 from PyQt5 import QtCore, QtTest
 
 
@@ -66,3 +67,20 @@ class Test_Save_Merge_Points(Test_Mscolab_Merge_Waypoints):
         assert len(new_server_wp.waypoints) == new_wp_count
         for wp_index in range(new_wp_count):
             assert new_server_wp.waypoint_data(wp_index).lat == merge_waypoints_model.waypoint_data(wp_index).lat
+
+
+def test_select_server_waypoints_with_local_linear_data(qtbot):
+    """
+    The local table has more columns than the server table when it shows the data of the linear view.
+    """
+    local_model = ft.WaypointsTableModel(waypoints=[ft.Waypoint(lat, 10, 100) for lat in range(50, 56)])
+    server_model = ft.WaypointsTableModel(waypoints=[ft.Waypoint(lat, 20, 200) for lat in range(60, 66)])
+    local_model.set_linear_data([{"name": name, "unit": "K", "values": [1.0] * 6} for name in ("a", "b", "c")])
+    local_model.set_linear_data_visible(True)
+    assert local_model.columnCount() == server_model.columnCount() + 3
+
+    dialog = MscolabMergeWaypointsDialog(local_model, server_model)
+    dialog.serverWaypointsTable.selectAll()
+    assert [wp.lat for wp in dialog.merge_waypoints_model.all_waypoint_data()] == [60, 61, 62, 63, 64, 65]
+    dialog.serverWaypointsTable.clearSelection()
+    assert dialog.merge_waypoints_model.all_waypoint_data() == []
