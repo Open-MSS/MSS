@@ -29,6 +29,10 @@ fi
 # deletes the temp directory
 function cleanup {
   if [[ -n "$HIGHLIGHT_PID" ]]; then kill "$HIGHLIGHT_PID" 2>/dev/null || true; fi
+  if [[ -n "$TUTORIAL_PID" ]]; then
+    pkill -TERM -P "$TUTORIAL_PID" 2>/dev/null || true
+    kill "$TUTORIAL_PID" 2>/dev/null || true
+  fi
   if [[ -n "$MSCOLAB_PID" ]]; then kill "$MSCOLAB_PID" 2>/dev/null || true; fi
   rm -rf "$WORK_DIR"
   echo "Deleted temp working directory $WORK_DIR"
@@ -50,4 +54,6 @@ fi
 
 export MSUI_CONFIG_PATH=$WORK_DIR
 
-"$@"
+"$@" &
+TUTORIAL_PID=$!
+wait "$TUTORIAL_PID"
