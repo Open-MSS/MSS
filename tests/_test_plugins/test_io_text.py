@@ -75,6 +75,22 @@ def test_load_from_csv():
     assert wp[1].comments == "last"
 
 
+def test_text_round_trip_in_latin1_locale(latin1_locale, tmp_path):
+    """
+    The columns are found by their position: a location that is decoded to more characters than it has shifts them,
+    and the numbers can't be read
+    """
+    filename = str(tmp_path / "testdata.txt")
+    location = "Königsbrück Süd-Öst"
+    text.save_to_txt(filename, "testdata", [
+        ft.Waypoint(lat=61.168, lon=-149.960, flightlevel=350, location=location, comments="Höhe 25°"),
+        ft.Waypoint(lat=51.878, lon=-176.646, flightlevel=350, location="東京", comments="nach → Ziel")])
+    _, wps = text.load_from_txt(filename)
+    assert [(wp.location, wp.lat, wp.lon, wp.flightlevel, wp.comments) for wp in wps] == [
+        (location, 61.168, -149.960, 350, "Höhe 25°"),
+        ("東京", 51.878, -176.646, 350, "nach → Ziel")]
+
+
 def _example_waypoints():
     return [ft.Waypoint(lat=61.168, lon=-149.960, flightlevel=350, location="Anchorage", comments="start"),
             ft.Waypoint(lat=51.878, lon=-176.646, flightlevel=350, location="Adak", comments="last")]
