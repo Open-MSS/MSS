@@ -68,7 +68,7 @@ def load_from_txt(filename):
     path = Path(filename)
     name = path.stem.strip()
     waypoints = []
-    with path.open("r") as in_file:
+    with path.open("r", encoding="utf-8") as in_file:
         pos = []
         for line in in_file:
             if line.startswith("#"):
