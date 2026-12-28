@@ -86,10 +86,9 @@ def load_from_csv(filename):
     name_reader = csv.reader(lines, encoding="utf-8", delimiter=";")
     next(name_reader)  # the name may span several lines
     header = lines[name_reader.line_num]
-    dialect = csv.Sniffer().sniff(header.decode("utf-8"), delimiters=";,\t")
-    # save_to_csv quotes like Excel, a quote in a text is doubled; the header has no quote to tell
-    dialect.doublequote = True
-    csv_reader = csv.reader(lines, encoding="utf-8", dialect=dialect)
+    delimiter = csv.Sniffer().sniff(header.decode("utf-8"), delimiters=";,\t").delimiter
+    # only the delimiter is taken from the header, quotes and spaces are read like save_to_csv writes them
+    csv_reader = csv.reader(lines, encoding="utf-8", dialect="excel", delimiter=delimiter)
     name = next(csv_reader)[0]
     next(csv_reader)  # header
     for row in csv_reader:

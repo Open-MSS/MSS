@@ -140,3 +140,15 @@ def test_load_from_csv_saved_by_spreadsheet(tmp_path, delimiter):
             ["1", "Adak, AK", "51.878", "-176.646", "350.000", "238.416", "0.000", "0.000", "last"]])
     _, loaded = csv.load_from_csv(str(filename))
     assert [(wp.location, wp.comments) for wp in loaded] == [("Anchorage", "start"), ("Adak, AK", "last")]
+
+
+@pytest.mark.parametrize("header", ["Index; Location; Lat; Lon; Flightlevel; Pressure; Leg; Cum; Comments",
+                                    "'Index';'Location';'Lat';'Lon';'Flightlevel';'Pressure';'Leg';'Cum';'Comments'"])
+@pytest.mark.parametrize("text", ["  Adak", "'Adak"])
+def test_load_from_csv_header_style_does_not_change_waypoints(tmp_path, header, text):
+    filename = tmp_path / "header.csv"
+    filename.write_text(f"header\n{header}\n"
+                        f"0;{text};51.878;-176.646;350.000;238.416;0.000;0.000;{text}\n"
+                        "1;Anchorage;61.168;-149.960;350.000;238.416;0.000;0.000;last\n")
+    _, loaded = csv.load_from_csv(str(filename))
+    assert [(wp.location, wp.comments) for wp in loaded] == [(text, text), ("Anchorage", "last")]
