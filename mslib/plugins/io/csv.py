@@ -82,8 +82,9 @@ def load_from_csv(filename):
         lines = in_file.readlines()
     if len(lines) < 4:
         raise SyntaxError("CSV file requires at least 4 lines!")
-    dialect = csv.Sniffer().sniff(lines[-1].decode("utf-8"))
-    # save_to_csv quotes like Excel, a quote in a text is doubled; the last line may have no quote to tell
+    # the header has no free text; a comma in the text of a waypoint would be taken for the delimiter
+    dialect = csv.Sniffer().sniff(lines[1].decode("utf-8"), delimiters=";,\t")
+    # save_to_csv quotes like Excel, a quote in a text is doubled; the header has no quote to tell
     dialect.doublequote = True
     csv_reader = csv.reader(lines, encoding="utf-8", dialect=dialect)
     name = next(csv_reader)[0]

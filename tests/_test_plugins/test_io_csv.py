@@ -27,6 +27,8 @@
 import csv as std_csv
 import os
 
+import pytest
+
 import mslib.msui.flighttrack as ft
 from tests.constants import ROOT_DIR
 from mslib.plugins.io import csv
@@ -104,3 +106,29 @@ def test_load_from_csv_keeps_other_quotes(tmp_path):
                         "1;Adak;51.878;-176.646;350.000;238.416;0.000;0.000;last\n")
     _, loaded = csv.load_from_csv(str(filename))
     assert (loaded[0].location, loaded[0].comments) == ("'Anchorage", "'=x")
+
+
+@pytest.mark.parametrize("text", ["Adak, AK", "refuel\tcrew change", "refuel; crew change", "first, line\nsecond"])
+def test_csv_round_trip_with_delimiters_in_last_waypoint(tmp_path, text):
+    waypoints = _example_waypoints()
+    waypoints[-1].location = waypoints[-1].comments = text
+    filename = str(tmp_path / "delimiters.csv")
+    csv.save_to_csv(filename, "delimiters", waypoints)
+    _, loaded = csv.load_from_csv(filename)
+    assert [(wp.location, wp.lat, wp.lon, wp.comments) for wp in loaded] == [
+        ("Anchorage", 61.168, -149.960, "start"), (text, 51.878, -176.646, text)]
+
+
+@pytest.mark.parametrize("delimiter", [";", ",", "\t"])
+def test_load_from_csv_saved_by_spreadsheet(tmp_path, delimiter):
+    # spreadsheet programs may save the file with another delimiter
+    filename = tmp_path / "spreadsheet.csv"
+    with open(filename, "w", newline="") as f:
+        std_csv.writer(f, delimiter=delimiter).writerows([
+            ["spreadsheet"],
+            ["Index", "Location", "Lat (+-90)", "Lon (+-180)", "Flightlevel", "Pressure (hPa)", "Leg dist. (km)",
+             "Cum. dist. (km)", "Comments"],
+            ["0", "Anchorage", "61.168", "-149.960", "350.000", "238.416", "0.000", "0.000", "start"],
+            ["1", "Adak, AK", "51.878", "-176.646", "350.000", "238.416", "0.000", "0.000", "last"]])
+    _, loaded = csv.load_from_csv(str(filename))
+    assert [(wp.location, wp.comments) for wp in loaded] == [("Anchorage", "start"), ("Adak, AK", "last")]
