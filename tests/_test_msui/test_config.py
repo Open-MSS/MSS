@@ -24,6 +24,8 @@
     See the License for the specific language governing permissions and
     limitations under the License.
 """
+import io
+import json
 import logging
 import mslib.msui.utils.config as config
 
@@ -249,6 +251,50 @@ class TestConfigLoader:
         }
         with pytest.raises(KeyError):
             modify_config_file(data_to_save_in_config_file)
+
+
+class TestConfigFileEncoding:
+    """
+    msui_settings.json is UTF-8, whatever the encoding of the locale is, e.g. cp1252 on Windows
+    """
+    section = {"CRS": "EPSG:4326", "map": {"llcrnrlon": -15.0, "llcrnrlat": 35.0, "urcrnrlon": 30.0, "urcrnrlat": 65.0}}
+    sections = {"Süd": section, "Ångström “Á”": section}
+
+    @pytest.fixture(autouse=True)
+    def cp1252_locale(self, monkeypatch):
+        # Path.read_text and Path.write_text ask this for the encoding
+        monkeypatch.setattr(io, "text_encoding", lambda encoding, stacklevel=2: encoding or "cp1252")
+
+    def _write(self, path, data, encoding="utf-8"):
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding=encoding)
+
+    def test_read(self, tmp_path):
+        config_file = tmp_path / "msui_settings.json"
+        self._write(config_file, {"predefined_map_sections": self.sections})
+        read_config_file(path=config_file)
+        assert set(self.sections) <= set(config_loader(dataset="predefined_map_sections"))
+
+    def test_read_file_in_encoding_of_locale(self, tmp_path):
+        config_file = tmp_path / "msui_settings.json"
+        self._write(config_file, {"predefined_map_sections": self.sections}, encoding="cp1252")
+        read_config_file(path=config_file)
+        assert set(self.sections) <= set(config_loader(dataset="predefined_map_sections"))
+
+    def test_modify_keeps_other_values(self):
+        create_msui_settings_file("{}")
+        self._write(MSUI_CONFIG_FILE_PATH, {"predefined_map_sections": self.sections})
+        modify_config_file({"num_labels": 20})
+        saved = json.loads(MSUI_CONFIG_FILE_PATH.read_text(encoding="utf-8"))
+        assert saved["num_labels"] == 20
+        assert set(saved["predefined_map_sections"]) == set(self.sections)
+
+    def test_backup_of_migrated_file_is_a_copy(self, tmp_path):
+        config_file = tmp_path / "msui_settings.json"
+        self._write(config_file, {"mss_dir": "/data/Flüge “Á”"})
+        content = config_file.read_bytes()
+        read_config_file(path=config_file)
+        assert config_file.with_suffix(".bak").read_bytes() == content
+        assert config_loader(dataset="mscolab_local_data_dir") == "/data/Flüge “Á”"
 
 
 class TestMergeDict:
