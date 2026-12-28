@@ -119,6 +119,14 @@ def test_csv_round_trip_with_delimiters_in_last_waypoint(tmp_path, text):
         ("Anchorage", 61.168, -149.960, "start"), (text, 51.878, -176.646, text)]
 
 
+def test_csv_round_trip_with_line_break_in_name(tmp_path):
+    waypoints = _example_waypoints()
+    filename = str(tmp_path / "name.csv")
+    csv.save_to_csv(filename, "first, line\nsecond", waypoints)
+    _, loaded = csv.load_from_csv(filename)
+    assert [(wp.location, wp.comments) for wp in loaded] == [(wp.location, wp.comments) for wp in waypoints]
+
+
 @pytest.mark.parametrize("delimiter", [";", ",", "\t"])
 def test_load_from_csv_saved_by_spreadsheet(tmp_path, delimiter):
     # spreadsheet programs may save the file with another delimiter
