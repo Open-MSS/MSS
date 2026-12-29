@@ -50,5 +50,5 @@ def save_to_gpx(filename, name, waypoints):
         wp_name = loc if loc else str(i)
         gpx_segment.points.append(gpxpy.gpx.GPXTrackPoint(wp.lat, wp.lon, name=wp_name))
 
-    with open(filepath, "w") as fh:
+    with open(filepath, "w", encoding="utf-8") as fh:
         fh.write(gpx.to_xml())

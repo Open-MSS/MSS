@@ -26,6 +26,8 @@
 """
 import os
 
+import gpxpy
+
 import mslib.msui.flighttrack as ft
 from tests.constants import ROOT_DIR
 from mslib.plugins.io import gpx
@@ -64,6 +66,19 @@ def test_save_to_gpx():
     finally:
         if os.path.exists(filename):
             os.remove(filename)
+
+
+def test_save_to_gpx_in_latin1_locale(latin1_locale, tmp_path):
+    """
+    The file declares UTF-8 and has to be written in it, also for characters the locale's encoding doesn't have
+    """
+    filename = tmp_path / "testgpxdata.gpx"
+    gpx.save_to_gpx(str(filename), "Höhe", [
+        ft.Waypoint(lat=61.168, lon=-149.960, flightlevel=350, location="Köln"),
+        ft.Waypoint(lat=51.878, lon=-176.646, flightlevel=350, location="東京")])
+    data = gpxpy.parse(filename.read_bytes())
+    assert data.name == "Höhe"
+    assert [point.name for point in data.tracks[0].segments[0].points] == ["Köln", "東京"]
 
 
 def _example_waypoints():

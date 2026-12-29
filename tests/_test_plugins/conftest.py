@@ -24,4 +24,28 @@
     See the License for the specific language governing permissions and
     limitations under the License.
 """
+import builtins
+import io
+
+import pytest
+
 from tests.msui_fixtures import *  # noqa: F401,F403
+
+
+@pytest.fixture
+def latin1_locale(monkeypatch):
+    """
+    Text files that are opened without an encoding use Latin-1, as on a system with that locale
+    (Windows with cp1252 is similar), whatever the locale of the system the tests run on is.
+    """
+    original_open = io.open
+
+    def _open(file, mode="r", buffering=-1, encoding=None, *args, **kwargs):
+        if "b" not in mode and encoding is None:
+            encoding = "latin-1"
+        return original_open(file, mode, buffering, encoding, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", _open)
+    monkeypatch.setattr(io, "open", _open)
+    # Path.open asks this first, it answers "utf-8" in Python's UTF-8 mode
+    monkeypatch.setattr(io, "text_encoding", lambda encoding, stacklevel=2: encoding or "latin-1")
