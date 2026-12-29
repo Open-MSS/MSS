@@ -605,6 +605,16 @@ class ConfigurationEditorWindow(QtWidgets.QMainWindow, ui_conf.Ui_ConfigurationE
         Path(filename).write_text(json.dumps(save_data, indent=4), encoding="utf8", errors="ignore")
         self.last_saved = json_data
 
+    def _is_settings_file(self, filename):
+        """
+        True if filename is the active settings file, also by a hard link or in another letter case
+        """
+        try:
+            return Path(filename).samefile(self.path)
+        except OSError:
+            # one of the files doesn't exist or can't be accessed
+            return False
+
     def validate_data(self):
         epsg_check, dummy = self.problem_in_map_sections()
         if epsg_check:
@@ -729,9 +739,9 @@ only an empty json file would be exported.\nDo you still want to continue?"""
             try:
                 self._save_to_path(path)
             finally:
-                # Only an export over the active settings file is a save. This is checked after writing, because
-                # samefile needs existing files. It also recognizes hard links and another letter case.
-                if not (Path(path).exists() and Path(self.path).exists() and Path(path).samefile(self.path)):
+                # only an export over the active settings file is a save, checked after writing because the file
+                # may not exist before
+                if not self._is_settings_file(path):
                     self.last_saved = last_saved
 
     def closeEvent(self, event):

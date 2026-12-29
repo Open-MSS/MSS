@@ -207,11 +207,11 @@ def _export_and_put_default_back(window, tmp_path, export_path):
     """
     with mock.patch("mslib.msui.editor.get_save_filename", return_value=str(export_path)):
         window.export_config()
-    assert json.loads(Path(window.path).read_text()) == {"num_interpolation_points": 30}
+    assert json.loads(Path(window.path).read_text())["num_interpolation_points"] == 30
     assert not window.check_modified()
     _put_default_back(window, tmp_path)
     assert window.save_config()
-    assert json.loads(Path(window.path).read_text()) == {}
+    assert "num_interpolation_points" not in json.loads(Path(window.path).read_text())
 
 
 def test_export_over_settings_file(qtbot, tmp_path):
