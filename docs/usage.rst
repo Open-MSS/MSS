@@ -320,6 +320,7 @@ Multiple Flightpath Dockwidget
 
 
 The topview has a dockwidget allowing to plot multiple flighttracks/operations on top of map.
+It lists the local flight tracks and the operations of the main window's lists, and follows the category filter there.
 
 New flightpaths can be added or removed, and a clear visualization on map, with
 relevant geometries and styles.

@@ -341,21 +341,22 @@ class TopViewPlotter(ViewPlotter):
             self.legimg = self.legax.imshow(img, origin=PIL_IMAGE_ORIGIN, aspect="equal", interpolation="nearest")
         self.ax.figure.canvas.draw()
 
-    def draw_flightpath_legend(self, flightpath_dict):
+    def draw_flightpath_legend(self, entries):
         """
         Draw the flight path legend on the plot, attached to the upper-left corner.
+        entries: (name, color, linestyle) of each flight path, two may have the same name
         """
         # Clear any existing legend
         if self.ax.get_legend() is not None:
             self.ax.get_legend().remove()
 
-        if not flightpath_dict:
+        if not entries:
             self.ax.figure.canvas.draw()
             return
 
         # Create legend handles
         legend_handles = []
-        for name, (color, linestyle) in flightpath_dict.items():
+        for name, color, linestyle in entries:
             line = Line2D([0], [0], color=color, linestyle=linestyle, linewidth=2)
             legend_handles.append((line, name))
 
