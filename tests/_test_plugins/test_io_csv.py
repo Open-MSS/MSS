@@ -142,6 +142,27 @@ def test_load_from_csv_saved_by_spreadsheet(tmp_path, delimiter):
     assert [(wp.location, wp.comments) for wp in loaded] == [("Anchorage", "start"), ("Adak, AK", "last")]
 
 
+@pytest.mark.parametrize("delimiter", [";", ",", "\t"])
+def test_load_from_csv_with_line_break_in_header(tmp_path, delimiter):
+    filename = tmp_path / "header.csv"
+    labels = ["Location", "Lat", "Lon", "Flightlevel", "Pressure", "Leg", "Cum", "Comments"]
+    with open(filename, "w", newline="") as f:
+        std_csv.writer(f, delimiter=delimiter).writerows([
+            ["header"],
+            ["Index\nnumber", *labels],
+            ["0", "Anchorage", "61.168", "-149.960", "350.000", "238.416", "0.000", "0.000", "start"],
+            ["1", "Adak, AK", "51.878", "-176.646", "350.000", "238.416", "0.000", "0.000", "last; stop"]])
+    _, loaded = csv.load_from_csv(str(filename))
+    assert [(wp.location, wp.comments) for wp in loaded] == [("Anchorage", "start"), ("Adak, AK", "last; stop")]
+
+
+def test_load_from_csv_without_waypoints(tmp_path):
+    filename = tmp_path / "other.csv"
+    filename.write_text("other\nIndex;Location\n0;Anchorage\n1;Adak\n")
+    with pytest.raises(SyntaxError):
+        csv.load_from_csv(str(filename))
+
+
 @pytest.mark.parametrize("header", ["Index; Location; Lat; Lon; Flightlevel; Pressure; Leg; Cum; Comments",
                                     "'Index';'Location';'Lat';'Lon';'Flightlevel';'Pressure';'Leg';'Cum';'Comments'"])
 @pytest.mark.parametrize("text", ["  Adak", "'Adak"])
@@ -159,6 +180,7 @@ def test_load_from_csv_header_style_does_not_change_waypoints(tmp_path, header, 
                                     'Index;Location;"Lat, deg, N, positive";"Lon, deg, E, positive";FL;Pressure, hPa;'
                                     'Leg, km;Cum, km;Comments',
                                     "# my flight track",
+                                    "# my flight track, summer",
                                     "Index Location Lat Lon Flightlevel Pressure Leg Cum Comments"])
 def test_load_from_csv_with_edited_header(tmp_path, header):
     # commas in the labels, or a line without any delimiter

@@ -28,7 +28,6 @@
 
 import unicodecsv as csv
 import os
-import re
 from pathlib import Path
 
 import mslib.msui.flighttrack as ft
@@ -76,6 +75,16 @@ def save_to_csv(filename, name, waypoints):
             csv_writer.writerow([i, loc, lat, lon, lvl, pre, leg, cum, com])
 
 
+def _is_waypoint(row):
+    """
+    True if the row has the columns of a waypoint, i.e. it was split at the right delimiter
+    """
+    try:
+        return len([float(value) for value in row[2:8]]) == 6 and len(row) > 8
+    except ValueError:
+        return False
+
+
 def load_from_csv(filename):
     waypoints = []
     path = Path(filename)
@@ -83,17 +92,13 @@ def load_from_csv(filename):
         lines = in_file.readlines()
     if len(lines) < 4:
         raise SyntaxError("CSV file requires at least 4 lines!")
-    # the header has no free text; a comma in the text of a waypoint would be taken for the delimiter
-    name_reader = csv.reader(lines, encoding="utf-8", delimiter=";")
-    next(name_reader)  # the name may span several lines
-    header = lines[name_reader.line_num]
-    # the most frequent one outside of quoted labels, or the ";" of save_to_csv if the line has none of them
-    delimiter = max(";,\t", key=re.sub('"[^"]*"', "", header.decode("utf-8")).count)
-    # only the delimiter is taken from the header, quotes and spaces are read like save_to_csv writes them
-    csv_reader = csv.reader(lines, encoding="utf-8", dialect="excel", delimiter=delimiter)
-    name = next(csv_reader)[0]
-    next(csv_reader)  # header
-    for row in csv_reader:
+    for delimiter in ";,\t":  # save_to_csv writes ";", a spreadsheet program may save the file with another one
+        rows = list(csv.reader(lines, encoding="utf-8", dialect="excel", delimiter=delimiter))[2:]  # name, header
+        if rows and _is_waypoint(rows[0]):
+            break
+    else:
+        raise SyntaxError("CSV file has no waypoint in its third row!")
+    for row in rows:
         wp = ft.Waypoint()
         wp.location = _from_spreadsheet_text(row[1])
         wp.lat = float(row[2])
