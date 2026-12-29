@@ -156,6 +156,8 @@ def test_load_from_csv_header_style_does_not_change_waypoints(tmp_path, header, 
 
 @pytest.mark.parametrize("header", ["Index;Location;Lat, deg;Lon, deg;FL;Pressure, hPa;Leg, km;Cum, km;Comments",
                                     "Index;Location;Lat, deg, N;Lon, deg, E;FL;Pressure, hPa;Leg, km;Cum, km;Comments",
+                                    'Index;Location;"Lat, deg, N, positive";"Lon, deg, E, positive";FL;Pressure, hPa;'
+                                    'Leg, km;Cum, km;Comments',
                                     "# my flight track",
                                     "Index Location Lat Lon Flightlevel Pressure Leg Cum Comments"])
 def test_load_from_csv_with_edited_header(tmp_path, header):
