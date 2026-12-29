@@ -591,7 +591,7 @@ class ConfigurationEditorWindow(QtWidgets.QMainWindow, ui_conf.Ui_ConfigurationE
             self.statusbar.showMessage("No data found in the file")
             logging.debug("No data found in the file, using existing settings")
 
-    def _write_to_path(self, filename):
+    def _save_to_path(self, filename):
         json_data = self.json_model.serialize()
         save_data = copy.deepcopy(json_data)
 
@@ -599,14 +599,11 @@ class ConfigurationEditorWindow(QtWidgets.QMainWindow, ui_conf.Ui_ConfigurationE
             if json_data[key] == default_options[key] or json_data[key] == {} or json_data[key] == []:
                 del save_data[key]
 
-        # ToDo check errors keyword
-        Path(filename).write_text(json.dumps(save_data, indent=4), encoding="utf8", errors="ignore")
-        return json_data
-
-    def _save_to_path(self, filename):
         # when writing raises an error the file may be broken, then nothing counts as saved
         self.last_saved = None
-        self.last_saved = self._write_to_path(filename)
+        # ToDo check errors keyword
+        Path(filename).write_text(json.dumps(save_data, indent=4), encoding="utf8", errors="ignore")
+        self.last_saved = json_data
 
     def validate_data(self):
         epsg_check, dummy = self.problem_in_map_sections()
@@ -728,11 +725,14 @@ only an empty json file would be exported.\nDo you still want to continue?"""
 
         path = get_save_filename(self, "Export configuration", "msui_settings", "JSON files (*.json)")
         if path:
-            if Path(path).resolve() == Path(self.path).resolve():
-                # an export over the active settings file is a save
+            last_saved = self.last_saved
+            try:
                 self._save_to_path(path)
-            else:
-                self._write_to_path(path)
+            finally:
+                # Only an export over the active settings file is a save. This is checked after writing, because
+                # samefile needs existing files. It also recognizes hard links and another letter case.
+                if not (Path(path).exists() and Path(self.path).exists() and Path(path).samefile(self.path)):
+                    self.last_saved = last_saved
 
     def closeEvent(self, event):
         msg = ""

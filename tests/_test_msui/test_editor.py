@@ -25,6 +25,7 @@
     limitations under the License.
 """
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -200,22 +201,68 @@ def _put_default_back(window, tmp_path):
     window.restart_on_save = False
 
 
-def test_export_over_settings_file(qtbot, tmp_path):
+def _export_and_put_default_back(window, tmp_path, export_path):
     """
-    An export over the active settings file is a save: putting the old value back and saving writes the file again
+    Export the change over the active settings file, then save the old value: this must write the file again
     """
-    window = _editor_with_change(tmp_path)
-    with mock.patch("mslib.msui.editor.get_save_filename", return_value=window.path):
+    with mock.patch("mslib.msui.editor.get_save_filename", return_value=str(export_path)):
         window.export_config()
+    assert json.loads(Path(window.path).read_text()) == {"num_interpolation_points": 30}
     assert not window.check_modified()
     _put_default_back(window, tmp_path)
     assert window.save_config()
-    assert "num_interpolation_points" not in json.loads(Path(window.path).read_text())
+    assert json.loads(Path(window.path).read_text()) == {}
 
 
-def test_save_old_value_after_failed_save(qtbot, tmp_path):
+def test_export_over_settings_file(qtbot, tmp_path):
     """
-    A failed save can leave a broken settings file: putting the old value back and saving repairs it
+    An export over the active settings file is a save
+    """
+    window = _editor_with_change(tmp_path)
+    _export_and_put_default_back(window, tmp_path, window.path)
+
+
+def test_export_over_hard_link(qtbot, tmp_path):
+    """
+    An export over a hard link to the active settings file is a save
+    """
+    window = _editor_with_change(tmp_path)
+    Path(window.path).write_text("{}")
+    link = tmp_path / "link.json"
+    os.link(window.path, link)
+    _export_and_put_default_back(window, tmp_path, link)
+
+
+def test_export_with_other_letter_case(qtbot, tmp_path):
+    """
+    Without a settings file, an export to its name in another letter case creates it, and is a save
+    """
+    if not Path(str(tmp_path).upper()).exists():
+        pytest.skip("the file system is case-sensitive")
+    window = _editor_with_change(tmp_path)
+    assert not Path(window.path).exists()
+    _export_and_put_default_back(window, tmp_path, tmp_path / "MSUI_settings.json")
+
+
+def test_failed_export(qtbot, tmp_path):
+    """
+    A failed export to another file changes nothing: saved settings still count as saved
+    """
+    window = _editor_with_change(tmp_path)
+    window.restart_on_save = False
+    assert window.save_config()
+    export_path = tmp_path / "missing_folder" / "export.json"
+    with mock.patch("mslib.msui.editor.get_save_filename", return_value=str(export_path)):
+        with pytest.raises(FileNotFoundError):
+            window.export_config()
+    assert not window.check_modified()
+
+
+@pytest.mark.parametrize("method", ["save_config", "export_config"])
+def test_save_old_value_after_failed_save(qtbot, tmp_path, method):
+    """
+    A failed save, or a failed export over the settings file, can leave a broken file: putting the old value back
+    and saving repairs it
     """
     window = _editor_with_change(tmp_path)
     window.restart_on_save = False
@@ -224,8 +271,9 @@ def test_save_old_value_after_failed_save(qtbot, tmp_path):
         self.write_bytes(data[:20].encode("utf8"))
         raise OSError("No space left on device")
 
-    with mock.patch("mslib.msui.editor.Path.write_text", write_half), pytest.raises(OSError):
-        window.save_config()
+    with mock.patch("mslib.msui.editor.get_save_filename", return_value=window.path), \
+            mock.patch("mslib.msui.editor.Path.write_text", write_half), pytest.raises(OSError):
+        getattr(window, method)()
     _put_default_back(window, tmp_path)
     assert window.save_config()
     assert "num_interpolation_points" not in json.loads(Path(window.path).read_text())
