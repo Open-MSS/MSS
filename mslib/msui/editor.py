@@ -592,16 +592,28 @@ class ConfigurationEditorWindow(QtWidgets.QMainWindow, ui_conf.Ui_ConfigurationE
             logging.debug("No data found in the file, using existing settings")
 
     def _save_to_path(self, filename):
-        self.last_saved = self.json_model.serialize()
-        json_data = copy.deepcopy(self.last_saved)
-        save_data = copy.deepcopy(self.last_saved)
+        json_data = self.json_model.serialize()
+        save_data = copy.deepcopy(json_data)
 
         for key in json_data:
             if json_data[key] == default_options[key] or json_data[key] == {} or json_data[key] == []:
                 del save_data[key]
 
+        # when writing raises an error the file may be broken, then nothing counts as saved
+        self.last_saved = None
         # ToDo check errors keyword
         Path(filename).write_text(json.dumps(save_data, indent=4), encoding="utf8", errors="ignore")
+        self.last_saved = json_data
+
+    def _is_settings_file(self, filename):
+        """
+        True if filename is the active settings file, also by a hard link or in another letter case
+        """
+        try:
+            return Path(filename).samefile(self.path)
+        except OSError:
+            # one of the files doesn't exist or can't be accessed
+            return False
 
     def validate_data(self):
         epsg_check, dummy = self.problem_in_map_sections()
@@ -724,7 +736,14 @@ only an empty json file would be exported.\nDo you still want to continue?"""
 
         path = get_save_filename(self, "Export configuration", "msui_settings", "JSON files (*.json)")
         if path:
-            self._save_to_path(path)
+            last_saved = self.last_saved
+            try:
+                self._save_to_path(path)
+            finally:
+                # only an export over the active settings file is a save, checked after writing because the file
+                # may not exist before
+                if not self._is_settings_file(path):
+                    self.last_saved = last_saved
 
     def closeEvent(self, event):
         msg = ""
@@ -746,8 +765,9 @@ only an empty json file would be exported.\nDo you still want to continue?"""
                 event.ignore()
                 return
             if ret == QtWidgets.QMessageBox.Yes:
+                # the window stays open unless saving succeeds, also when saving raises an error
+                event.ignore()
                 if not self.save_config():
-                    event.ignore()
                     return
         elif self.restart_on_save:
             ret = QtWidgets.QMessageBox.warning(

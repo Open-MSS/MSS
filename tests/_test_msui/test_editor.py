@@ -25,6 +25,7 @@
     limitations under the License.
 """
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -265,3 +266,168 @@ def test_export_config(qtbot, tmp_path):
     assert not Path(window.path).exists()
     with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.No):
         window.close()
+
+
+# an ordinary change, and a dummy value as "+ Add" enters it
+CHANGES = [("num_interpolation_points", 30), ("default_WMS", ["https://wms-server-url.com"])]
+
+
+@pytest.mark.parametrize("key, value", CHANGES)
+def test_close_after_export(qtbot, tmp_path, key, value):
+    """
+    An export doesn't save the settings: closing afterwards still asks to save the changes, and saves them
+    """
+    window = _editor_with_change(tmp_path, key, value)
+    with mock.patch("mslib.msui.editor.get_save_filename", return_value=str(tmp_path / "export.json")):
+        window.export_config()
+    assert window.check_modified()
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes) as m:
+        window.close()
+    assert "save changes" in m.call_args_list[0][0][2].lower()
+    assert json.loads(Path(window.path).read_text())[key] == value
+
+
+@pytest.mark.parametrize("key, value", CHANGES)
+def test_close_after_failed_save(qtbot, tmp_path, key, value):
+    """
+    After a save that failed the changes are still unsaved: closing asks to save them, and saves them
+    """
+    window = _editor_with_change(tmp_path, key, value)
+    emitted = mock.Mock()
+    window.restartApplication.connect(emitted)
+    path = window.path
+    window.path = str(tmp_path / "missing_folder" / "msui_settings.json")
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes):
+        with pytest.raises(FileNotFoundError):
+            window.save_config()
+    emitted.assert_not_called()
+    assert window.check_modified()
+    window.path = path
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes) as m:
+        window.close()
+    assert "save changes" in m.call_args_list[0][0][2].lower()
+    assert json.loads(Path(window.path).read_text())[key] == value
+
+
+@pytest.mark.parametrize("key, value", CHANGES)
+def test_failed_save_while_closing(qtbot, tmp_path, key, value):
+    """
+    When saving fails while the editor closes, it stays open and keeps the changes
+    """
+    window = _editor_with_change(tmp_path, key, value)
+    window.show()
+    window.path = str(tmp_path / "missing_folder" / "msui_settings.json")
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes), \
+            qtbot.capture_exceptions() as exceptions:
+        assert not window.close()
+    assert [type_ for type_, _, _ in exceptions] == [FileNotFoundError]
+    assert window.isVisible()
+    assert window.check_modified()
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.No):
+        window.close()
+
+
+@pytest.mark.parametrize("key, value", CHANGES)
+def test_save_config_without_restart(qtbot, tmp_path, key, value):
+    """
+    A save without a restart writes the changes, and they count as saved
+    """
+    window = _editor_with_change(tmp_path, key, value)
+    window.restart_on_save = False
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes):
+        assert window.save_config() is True
+    assert json.loads(Path(window.path).read_text())[key] == value
+    assert not window.check_modified()
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes) as m:
+        window.close()
+    assert m.call_count == 1
+    assert "close the config editor" in m.call_args[0][2]
+
+
+def _put_default_back(window, tmp_path):
+    """
+    Undo the change of _editor_with_change by importing the default value; the next save doesn't ask for a restart
+    """
+    import_file = tmp_path / "default.json"
+    import_file.write_text(json.dumps({"num_interpolation_points": editor.default_options["num_interpolation_points"]}))
+    with mock.patch("mslib.msui.editor.get_open_filename", return_value=str(import_file)):
+        window.import_config()
+    window.restart_on_save = False
+
+
+def _export_and_put_default_back(window, tmp_path, export_path):
+    """
+    Export the change over the active settings file, then save the old value: this must write the file again
+    """
+    with mock.patch("mslib.msui.editor.get_save_filename", return_value=str(export_path)):
+        window.export_config()
+    assert json.loads(Path(window.path).read_text())["num_interpolation_points"] == 30
+    assert not window.check_modified()
+    _put_default_back(window, tmp_path)
+    assert window.save_config()
+    assert "num_interpolation_points" not in json.loads(Path(window.path).read_text())
+
+
+def test_export_over_settings_file(qtbot, tmp_path):
+    """
+    An export over the active settings file is a save
+    """
+    window = _editor_with_change(tmp_path)
+    _export_and_put_default_back(window, tmp_path, window.path)
+
+
+def test_export_over_hard_link(qtbot, tmp_path):
+    """
+    An export over a hard link to the active settings file is a save
+    """
+    window = _editor_with_change(tmp_path)
+    Path(window.path).write_text("{}")
+    link = tmp_path / "link.json"
+    os.link(window.path, link)
+    _export_and_put_default_back(window, tmp_path, link)
+
+
+def test_export_with_other_letter_case(qtbot, tmp_path):
+    """
+    Without a settings file, an export to its name in another letter case creates it, and is a save
+    """
+    if not Path(str(tmp_path).upper()).exists():
+        pytest.skip("the file system is case-sensitive")
+    window = _editor_with_change(tmp_path)
+    assert not Path(window.path).exists()
+    _export_and_put_default_back(window, tmp_path, tmp_path / "MSUI_settings.json")
+
+
+def test_failed_export(qtbot, tmp_path):
+    """
+    A failed export to another file changes nothing: saved settings still count as saved
+    """
+    window = _editor_with_change(tmp_path)
+    window.restart_on_save = False
+    assert window.save_config()
+    export_path = tmp_path / "missing_folder" / "export.json"
+    with mock.patch("mslib.msui.editor.get_save_filename", return_value=str(export_path)):
+        with pytest.raises(FileNotFoundError):
+            window.export_config()
+    assert not window.check_modified()
+
+
+@pytest.mark.parametrize("method", ["save_config", "export_config"])
+def test_save_old_value_after_failed_save(qtbot, tmp_path, method):
+    """
+    A failed save, or a failed export over the settings file, can leave a broken file: putting the old value back
+    and saving repairs it
+    """
+    window = _editor_with_change(tmp_path)
+    window.restart_on_save = False
+
+    def write_half(self, data, **kwargs):
+        self.write_bytes(data[:20].encode("utf8"))
+        raise OSError("No space left on device")
+
+    with mock.patch("mslib.msui.editor.get_save_filename", return_value=window.path), \
+            mock.patch("mslib.msui.editor.Path.write_text", write_half), pytest.raises(OSError):
+        getattr(window, method)()
+    _put_default_back(window, tmp_path)
+    assert window.save_config()
+    assert "num_interpolation_points" not in json.loads(Path(window.path).read_text())
