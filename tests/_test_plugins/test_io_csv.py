@@ -152,3 +152,17 @@ def test_load_from_csv_header_style_does_not_change_waypoints(tmp_path, header, 
                         "1;Anchorage;61.168;-149.960;350.000;238.416;0.000;0.000;last\n")
     _, loaded = csv.load_from_csv(str(filename))
     assert [(wp.location, wp.comments) for wp in loaded] == [(text, text), ("Anchorage", "last")]
+
+
+@pytest.mark.parametrize("header", ["Index;Location;Lat, deg;Lon, deg;FL;Pressure, hPa;Leg, km;Cum, km;Comments",
+                                    "Index;Location;Lat, deg, N;Lon, deg, E;FL;Pressure, hPa;Leg, km;Cum, km;Comments",
+                                    "# my flight track",
+                                    "Index Location Lat Lon Flightlevel Pressure Leg Cum Comments"])
+def test_load_from_csv_with_edited_header(tmp_path, header):
+    # commas in the labels, or a line without any delimiter
+    filename = tmp_path / "edited.csv"
+    filename.write_text(f"edited\n{header}\n"
+                        "0;Anchorage;61.168;-149.960;350.000;238.416;0.000;0.000;start\n"
+                        "1;Adak, AK;51.878;-176.646;350.000;238.416;0.000;0.000;last\n")
+    _, loaded = csv.load_from_csv(str(filename))
+    assert [(wp.location, wp.comments) for wp in loaded] == [("Anchorage", "start"), ("Adak, AK", "last")]

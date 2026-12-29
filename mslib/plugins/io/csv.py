@@ -86,7 +86,8 @@ def load_from_csv(filename):
     name_reader = csv.reader(lines, encoding="utf-8", delimiter=";")
     next(name_reader)  # the name may span several lines
     header = lines[name_reader.line_num]
-    delimiter = csv.Sniffer().sniff(header.decode("utf-8"), delimiters=";,\t").delimiter
+    # the most frequent one, or the ";" of save_to_csv if the line has none of them
+    delimiter = max(";,\t", key=header.decode("utf-8").count)
     # only the delimiter is taken from the header, quotes and spaces are read like save_to_csv writes them
     csv_reader = csv.reader(lines, encoding="utf-8", dialect="excel", delimiter=delimiter)
     name = next(csv_reader)[0]
