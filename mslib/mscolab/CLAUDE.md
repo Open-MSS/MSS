@@ -40,7 +40,8 @@ Global map: ../../ARCHITECTURE.md
   (`SocketEvents`) + `api/message_type.py` (`MessageType`) — socket
   vocabulary. `api/` is the ONLY subtree the GUI client may import from
 - `conf.py` — `DefaultSettings`; overridden by a `mscolab_settings` module
-- `mscolab.py` — CLI (`mscolab start|db --init|--seed|--reset`); `seed.py` — demo data
+- `mscolab.py` — CLI (`mscolab start|db --seed|--reset|...|settings --init`); `settings --init` writes a
+  `mscolab_settings.py` with random keys (mode 600, never overwrites); `seed.py` — demo data
 - `cli_notify.py` — best-effort HTTP call from CLI actions in `seed.py` to the
   running server's `admin` blueprint, so connected clients get the same socket.io
   events a REST-triggered equivalent action would emit; no-ops if the server isn't

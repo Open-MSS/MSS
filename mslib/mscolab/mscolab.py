@@ -177,6 +177,53 @@ def handle_db_seed():
     print("Database seeded successfully!")
 
 
+SETTINGS_FILE_TEMPLATE = '''# -*- coding: utf-8 -*-
+"""
+    mscolab_settings
+    ~~~~~~~~~~~~~~~~
+
+    Settings of the MSColab server, created by "mscolab settings --init".
+
+    All settings with their defaults are in mslib/mscolab/conf.py, a commented example is in
+    https://mss.readthedocs.io/en/stable/mscolab.html#configuring-your-mscolab-server
+"""
+
+# Random keys, created for this file to try out a local server.
+# Replace them with keys of your own before others can reach the server, e.g. from
+#     python -c "import secrets; print(secrets.token_urlsafe(32))"
+# Keep this file secret: anyone who knows SECRET_KEY can log in as any user.
+# The environment variable MSCOLAB_SECRET_KEY wins over SECRET_KEY of this file.
+SECRET_KEY = "{secret_key}"
+
+# lets the mscolab command notify a running server, e.g. after mscolab db --delete_users_by_file
+ADMIN_TOKEN = "{admin_token}"
+'''
+
+
+def handle_settings_init(settings_dir):
+    """
+    Creates mscolab_settings.py with random keys in settings_dir, readable only by its owner
+
+    An existing file is never overwritten. Returns the path of the new file, or None if it exists already.
+    """
+    settings_dir = Path(settings_dir).expanduser()
+    settings_file = settings_dir / "mscolab_settings.py"
+    settings_dir.mkdir(parents=True, exist_ok=True)
+    content = SETTINGS_FILE_TEMPLATE.format(secret_key=secrets.token_urlsafe(32),
+                                            admin_token=secrets.token_urlsafe(32))
+    try:
+        fd = os.open(settings_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        print(f'mscolab: "{settings_file}" exists already, it is not overwritten.', file=sys.stderr)
+        return None
+    with os.fdopen(fd, "w", encoding="utf-8") as fobj:
+        fobj.write(content)
+    print(f'Created "{settings_file}" with random keys. Replace them with keys of your own before others can '
+          f'reach the server.\nTo use it, add its directory to your python path, e.g.\n'
+          f'    export PYTHONPATH={settings_dir}')
+    return settings_file
+
+
 def handle_mscolab_certificate_init():
     print('generating CRTs for the mscolab server......')
 
@@ -441,6 +488,9 @@ def main():
     except (InsecureSecretError, BasicAuthSettingError) as ex:
         # a configuration error, no traceback
         print(f"mscolab: {ex}", file=sys.stderr)
+        if isinstance(ex, InsecureSecretError) and "mscolab_settings" not in sys.modules:
+            print('mscolab: no mscolab_settings found in your python path, "mscolab settings --init" creates one '
+                  'with random keys', file=sys.stderr)
         sys.exit(1)
 
 
@@ -455,6 +505,13 @@ def _main():
                                default=False)
     server_parser.add_argument("--logfile", help="If set to a name log output goes to that file", dest="logfile",
                                default=None)
+
+    settings_parser = subparsers.add_parser("settings", help="Create the settings of the mscolab server")
+    settings_actions = settings_parser.add_mutually_exclusive_group(required=True)
+    settings_actions.add_argument("--init", action="store_true",
+                                  help="creates mscolab_settings.py with random keys, an existing one is kept")
+    settings_parser.add_argument("--dir", default=os.path.join("~", "mss"),
+                                 help="directory of the new mscolab_settings.py (default: %(default)s)")
 
     database_parser = subparsers.add_parser("db", help="Manage mscolab database")
 
@@ -511,8 +568,14 @@ def _main():
     if args.action == "start":
         handle_start(args)
 
+    elif args.action == "settings":
+        if args.init and handle_settings_init(args.dir) is None:
+            sys.exit(1)
+
     elif args.action == "db":
         with create_app().app_context():
+            # the directory of a new SQLite database has to exist, e.g. for the first db --seed of an installation
+            create_files()
             # a development database that ran an earlier state of the migration of the next release
             repair_schema()
             if args.reset:

@@ -24,14 +24,21 @@
     See the License for the specific language governing permissions and
     limitations under the License.
 """
+import os
+import runpy
+import stat
+import sys
+import types
 import pytest
 import mock
 import argparse
 from pathlib import Path
 
 from flask import current_app
+from mslib.mscolab.app import InsecureSecretError, MIN_ADMIN_TOKEN_LENGTH, MIN_SECRET_KEY_LENGTH, check_secret
 from mslib.mscolab.models import Operation, User, Permission
-from mslib.mscolab.mscolab import handle_db_reset, handle_db_seed, confirm_action, main, _is_database_file
+from mslib.mscolab.mscolab import handle_db_reset, handle_db_seed, confirm_action, main, _is_database_file, \
+    handle_settings_init
 from mslib.mscolab.seed import add_operation
 
 
@@ -58,6 +65,91 @@ def test_main():
                                                     add_all_to_all_operation=False, delete_users_by_file=False)):
         main()
         # currently only checking precedence of all args
+
+
+def test_handle_settings_init(tmp_path, capsys):
+    """
+    The new mscolab_settings.py has random keys the server accepts, says to replace them and is kept afterwards
+    """
+    settings_dir = tmp_path / "mss"
+    settings_file = handle_settings_init(settings_dir)
+    assert settings_file == settings_dir / "mscolab_settings.py"
+    assert f"export PYTHONPATH={settings_dir}" in capsys.readouterr().out
+    content = settings_file.read_text(encoding="utf-8")
+    assert "Replace them with keys of your own" in content
+    settings = runpy.run_path(str(settings_file))
+    check_secret("SECRET_KEY", settings["SECRET_KEY"], MIN_SECRET_KEY_LENGTH, "test")
+    check_secret("ADMIN_TOKEN", settings["ADMIN_TOKEN"], MIN_ADMIN_TOKEN_LENGTH, "test")
+    assert settings["SECRET_KEY"] != settings["ADMIN_TOKEN"]
+    if os.name == "posix":
+        # it holds the secret key
+        assert stat.S_IMODE(settings_file.stat().st_mode) == 0o600
+
+    # an existing file is kept
+    assert handle_settings_init(settings_dir) is None
+    assert "exists already" in capsys.readouterr().err
+    assert settings_file.read_text(encoding="utf-8") == content
+
+    # every file gets keys of its own
+    other_settings = runpy.run_path(str(handle_settings_init(tmp_path / "other")))
+    assert other_settings["SECRET_KEY"] != settings["SECRET_KEY"]
+
+
+def test_main_settings_init(tmp_path):
+    args = argparse.Namespace(version=False, action="settings", init=True, dir=str(tmp_path))
+    with mock.patch("mslib.mscolab.mscolab.argparse.ArgumentParser.parse_args", return_value=args):
+        main()
+        assert (tmp_path / "mscolab_settings.py").exists()
+        # an existing file is an error for scripts
+        with pytest.raises(SystemExit) as exit_info:
+            main()
+        assert exit_info.value.code == 1
+
+
+def test_main_seed_creates_the_data_directory(tmp_path):
+    """
+    The first db --seed of an installation creates the directory of the SQLite database
+    """
+    from mslib.mscolab.app import create_app
+    from mslib.mscolab.conf import mscolab_settings
+    data_dir = tmp_path / "colabdata"
+    config = types.SimpleNamespace(**{key: getattr(mscolab_settings, key)
+                                      for key in dir(mscolab_settings) if key.isupper()})
+    config.DATA_DIR = str(data_dir)
+    config.OPERATIONS_DATA = str(data_dir / "filedata")
+    config.UPLOAD_FOLDER = str(data_dir / "uploads")
+    config.SSO_DIR = str(data_dir / "datasso")
+    config.SQLALCHEMY_DATABASE_URI = f"sqlite:///{data_dir / 'mscolab.db'}"
+    args = argparse.Namespace(version=False, action="db", reset=False, seed=True, repair_references=False,
+                              users_by_file=None, default_operation=False, add_all_to_all_operation=False,
+                              delete_users_by_file=False, yes=True)
+    app = create_app(config)
+    with mock.patch("mslib.mscolab.mscolab.argparse.ArgumentParser.parse_args", return_value=args), \
+            mock.patch("mslib.mscolab.mscolab.create_app", return_value=app):
+        main()
+    assert (data_dir / "mscolab.db").exists()
+    with app.app_context():
+        assert User.query.filter_by(username="a").count() == 1
+
+
+@pytest.mark.parametrize("settings_found", [False, True])
+def test_main_missing_secret_key_names_settings_init(capsys, settings_found):
+    """
+    Without mscolab_settings the error about the missing SECRET_KEY tells how to create the file
+    """
+    with mock.patch("mslib.mscolab.mscolab._main",
+                    side_effect=InsecureSecretError("SECRET_KEY is not set.")), \
+            mock.patch.dict(sys.modules):
+        if settings_found:
+            sys.modules["mscolab_settings"] = types.ModuleType("mscolab_settings")
+        else:
+            sys.modules.pop("mscolab_settings", None)
+        with pytest.raises(SystemExit) as exit_info:
+            main()
+    assert exit_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "SECRET_KEY is not set." in err
+    assert ("mscolab settings --init" in err) is not settings_found
 
 
 @pytest.mark.parametrize("name, kept", [

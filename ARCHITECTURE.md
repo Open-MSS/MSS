@@ -107,7 +107,7 @@ entry.
   endpoint-name registry (contract, growing)
 - `api/events.py` — `SocketEvents` name registry (shared with client — contract)
 - `api/message_type.py` — chat message enum (shared with client — contract)
-- `conf.py` — `DefaultSettings`; `mscolab.py` — CLI (db init/seed/reset)
+- `conf.py` — `DefaultSettings`; `mscolab.py` — CLI (db seed/reset/..., settings --init)
 - `seed.py` — demo users/operations; `utils.py`, `auth.py`, `forms.py`;
   `mail.py` — `send_email` (Flask-Mail)
 

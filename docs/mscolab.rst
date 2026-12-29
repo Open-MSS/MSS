@@ -25,6 +25,11 @@ with a shorter key, with fewer than 10 different characters or with :code:`'MySe
 this sample. All processes of the server, e.g. gunicorn workers, have to use the same key. :code:`ADMIN_TOKEN`, if
 you set it, needs at least 16 characters.
 
+To try out a server, :code:`mscolab settings --init` creates a mscolab_settings.py with a random :code:`SECRET_KEY`
+and :code:`ADMIN_TOKEN` in :code:`~/mss` (another directory with :code:`--dir`), readable only by you. It never
+overwrites an existing file. Add its directory to your python path, e.g. :code:`export PYTHONPATH=~/mss`. Replace the
+keys with keys of your own before others can reach the server.
+
 .. _configuration-mscolab:
 
 Protecting Login
@@ -42,6 +47,8 @@ quickly. Replace them by argon2 hashes.
 Steps to Run MSColab Server
 ---------------------------
   - The MSColab server comes included in the MSS python package.
+  - The server needs a :code:`SECRET_KEY`, see above; :code:`mscolab settings --init` creates settings with a
+    random key for trying it out.
   - When you run the MSColab server for the first time after installing MSS, the database is initialized.
   - To start the server run :code:`mscolab start`.
   - If you ever want to reset or add dummy data to your database you can use the commands :code:`mscolab db --reset` and :code:`mscolab db --seed` respectively.
