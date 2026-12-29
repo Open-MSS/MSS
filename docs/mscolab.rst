@@ -26,9 +26,10 @@ this sample. All processes of the server, e.g. gunicorn workers, have to use the
 you set it, needs at least 16 characters.
 
 To try out a server, :code:`mscolab settings --init` creates a mscolab_settings.py with a random :code:`SECRET_KEY`
-and :code:`ADMIN_TOKEN` in :code:`~/mss` (another directory with :code:`--dir`), readable only by you. It never
-overwrites an existing file. Add its directory to your python path, e.g. :code:`export PYTHONPATH=~/mss`. Replace the
-keys with keys of your own before others can reach the server.
+and :code:`ADMIN_TOKEN` in :code:`~/mss` (another directory with :code:`--dir`). On Linux and macOS only you can
+read it; on Windows it gets the permissions of its directory, so keep it in a directory only you can read, like the
+default in your profile. It never overwrites an existing file. Add its directory to your python path, e.g.
+:code:`export PYTHONPATH=~/mss`. Replace the keys with keys of your own before others can reach the server.
 
 .. _configuration-mscolab:
 

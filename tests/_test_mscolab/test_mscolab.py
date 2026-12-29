@@ -27,6 +27,7 @@
 import os
 import runpy
 import stat
+import subprocess
 import sys
 import types
 import pytest
@@ -38,7 +39,7 @@ from flask import current_app
 from mslib.mscolab.app import InsecureSecretError, MIN_ADMIN_TOKEN_LENGTH, MIN_SECRET_KEY_LENGTH, check_secret
 from mslib.mscolab.models import Operation, User, Permission
 from mslib.mscolab.mscolab import handle_db_reset, handle_db_seed, confirm_action, main, _is_database_file, \
-    handle_settings_init
+    handle_settings_init, pythonpath_command
 from mslib.mscolab.seed import add_operation
 
 
@@ -74,7 +75,7 @@ def test_handle_settings_init(tmp_path, capsys):
     settings_dir = tmp_path / "mss"
     settings_file = handle_settings_init(settings_dir)
     assert settings_file == settings_dir / "mscolab_settings.py"
-    assert f"export PYTHONPATH={settings_dir}" in capsys.readouterr().out
+    assert pythonpath_command(settings_dir) in capsys.readouterr().out
     content = settings_file.read_text(encoding="utf-8")
     assert "Replace them with keys of your own" in content
     settings = runpy.run_path(str(settings_file))
@@ -87,12 +88,58 @@ def test_handle_settings_init(tmp_path, capsys):
 
     # an existing file is kept
     assert handle_settings_init(settings_dir) is None
-    assert "exists already" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "exists already" in err
+    # and how to use it, e.g. for a file created in another shell, without PYTHONPATH
+    assert pythonpath_command(settings_dir) in err
     assert settings_file.read_text(encoding="utf-8") == content
 
     # every file gets keys of its own
     other_settings = runpy.run_path(str(handle_settings_init(tmp_path / "other")))
     assert other_settings["SECRET_KEY"] != settings["SECRET_KEY"]
+
+
+def test_handle_settings_init_relative_dir(tmp_path, monkeypatch, capsys):
+    """
+    The python path of a relative --dir is absolute, so it works from every working directory
+    """
+    monkeypatch.chdir(tmp_path)
+    settings_file = handle_settings_init("colab")
+    assert settings_file == tmp_path / "colab" / "mscolab_settings.py"
+    assert settings_file.is_absolute()
+    assert pythonpath_command(tmp_path / "colab") in capsys.readouterr().out
+
+
+def test_handle_settings_init_removes_the_file_when_writing_fails(tmp_path):
+    """
+    A failed write leaves no empty or partly written file, which would block the next try
+    """
+    real_fdopen = os.fdopen
+
+    def failing_fdopen(fd, *args, **kwargs):
+        fobj = real_fdopen(fd, *args, **kwargs)
+        broken = mock.MagicMock()
+        broken.__enter__.return_value.write.side_effect = OSError("No space left on device")
+        broken.__exit__.side_effect = lambda *exc_info: fobj.close()
+        return broken
+
+    with mock.patch("mslib.mscolab.mscolab.os.fdopen", failing_fdopen):
+        with pytest.raises(OSError, match="No space left"):
+            handle_settings_init(tmp_path)
+    assert not (tmp_path / "mscolab_settings.py").exists()
+    assert handle_settings_init(tmp_path) == tmp_path / "mscolab_settings.py"
+
+
+def test_pythonpath_command(tmp_path):
+    settings_dir = tmp_path / "with space"
+    assert pythonpath_command(settings_dir, windows=True) == f"set PYTHONPATH={settings_dir}"
+    command = pythonpath_command(settings_dir, windows=False)
+    assert command.startswith("export PYTHONPATH=")
+    if os.name == "posix":
+        # the shell gets the whole directory, also with a space in it
+        output = subprocess.run(["sh", "-c", f'{command}; printf %s "$PYTHONPATH"'],
+                                capture_output=True, text=True, check=True).stdout
+        assert output == str(settings_dir)
 
 
 def test_main_settings_init(tmp_path):
@@ -132,11 +179,19 @@ def test_main_seed_creates_the_data_directory(tmp_path):
         assert User.query.filter_by(username="a").count() == 1
 
 
-@pytest.mark.parametrize("settings_found", [False, True])
-def test_main_missing_secret_key_names_settings_init(capsys, settings_found):
+@pytest.mark.parametrize("settings_found, environment_key, hint", [
+    (False, None, True), (True, None, False),
+    # MSCOLAB_SECRET_KEY wins over the settings, new settings wouldn't help
+    (False, "short", False),
+])
+def test_main_missing_secret_key_names_settings_init(capsys, monkeypatch, settings_found, environment_key, hint):
     """
-    Without mscolab_settings the error about the missing SECRET_KEY tells how to create the file
+    Without mscolab_settings and MSCOLAB_SECRET_KEY the error about the SECRET_KEY tells how to create the file
     """
+    if environment_key is None:
+        monkeypatch.delenv("MSCOLAB_SECRET_KEY", raising=False)
+    else:
+        monkeypatch.setenv("MSCOLAB_SECRET_KEY", environment_key)
     with mock.patch("mslib.mscolab.mscolab._main",
                     side_effect=InsecureSecretError("SECRET_KEY is not set.")), \
             mock.patch.dict(sys.modules):
@@ -149,7 +204,7 @@ def test_main_missing_secret_key_names_settings_init(capsys, settings_found):
     assert exit_info.value.code == 1
     err = capsys.readouterr().err
     assert "SECRET_KEY is not set." in err
-    assert ("mscolab settings --init" in err) is not settings_found
+    assert ("mscolab settings --init" in err) is hint
 
 
 @pytest.mark.parametrize("name, kept", [

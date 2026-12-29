@@ -32,6 +32,7 @@ import os
 import shutil
 import sys
 import secrets
+import shlex
 import subprocess  # nosec B404  # runs fixed admin commands, see below
 import git
 import flask_migrate
@@ -200,27 +201,48 @@ ADMIN_TOKEN = "{admin_token}"
 '''
 
 
+def pythonpath_command(settings_dir, windows=None):
+    """
+    The shell command that adds settings_dir to the python path, for cmd.exe on Windows, else for a POSIX shell
+    """
+    if windows is None:
+        windows = os.name == "nt"
+    if windows:
+        return f"set PYTHONPATH={settings_dir}"
+    return f"export PYTHONPATH={shlex.quote(str(settings_dir))}"
+
+
 def handle_settings_init(settings_dir):
     """
-    Creates mscolab_settings.py with random keys in settings_dir, readable only by its owner
+    Creates mscolab_settings.py with random keys in settings_dir
 
+    On POSIX systems the file is readable only by its owner (mode 600). On Windows it gets the permissions of
+    settings_dir, which has to be a directory only its owner can read, e.g. the default ~/mss in the user profile.
     An existing file is never overwritten. Returns the path of the new file, or None if it exists already.
     """
-    settings_dir = Path(settings_dir).expanduser()
+    settings_dir = Path(settings_dir).expanduser().absolute()
     settings_file = settings_dir / "mscolab_settings.py"
+    use_it = (f"To use it, add its directory to your python path, e.g.\n"
+              f"    {pythonpath_command(settings_dir)}")
     settings_dir.mkdir(parents=True, exist_ok=True)
     content = SETTINGS_FILE_TEMPLATE.format(secret_key=secrets.token_urlsafe(32),
                                             admin_token=secrets.token_urlsafe(32))
     try:
         fd = os.open(settings_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        print(f'mscolab: "{settings_file}" exists already, it is not overwritten.', file=sys.stderr)
+        print(f'mscolab: "{settings_file}" exists already, it is not overwritten.\n{use_it}', file=sys.stderr)
         return None
-    with os.fdopen(fd, "w", encoding="utf-8") as fobj:
-        fobj.write(content)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fobj:
+            fobj.write(content)
+    except BaseException:
+        # an empty or partly written file would block the next try, or fail at import
+        settings_file.unlink(missing_ok=True)
+        raise
     print(f'Created "{settings_file}" with random keys. Replace them with keys of your own before others can '
-          f'reach the server.\nTo use it, add its directory to your python path, e.g.\n'
-          f'    export PYTHONPATH={settings_dir}')
+          f'reach the server.\n{use_it}')
+    if os.name == "nt":
+        print("The file has the permissions of its directory: keep it in a directory only you can read.")
     return settings_file
 
 
@@ -488,7 +510,9 @@ def main():
     except (InsecureSecretError, BasicAuthSettingError) as ex:
         # a configuration error, no traceback
         print(f"mscolab: {ex}", file=sys.stderr)
-        if isinstance(ex, InsecureSecretError) and "mscolab_settings" not in sys.modules:
+        # MSCOLAB_SECRET_KEY wins over the settings, a new settings file wouldn't change a rejected one
+        if (isinstance(ex, InsecureSecretError) and "mscolab_settings" not in sys.modules
+                and not os.environ.get("MSCOLAB_SECRET_KEY", "").strip()):
             print('mscolab: no mscolab_settings found in your python path, "mscolab settings --init" creates one '
                   'with random keys', file=sys.stderr)
         sys.exit(1)
