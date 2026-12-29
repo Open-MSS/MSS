@@ -220,9 +220,13 @@ Backup Data Base
 Use the backup tools for the database configured by ``SQLALCHEMY_DATABASE_URI``.
 
 For SQLite, use the `sqlite3 command-line shell <https://www.sqlite.org/cli.html>`_.
-With the default database path, create a backup in your home directory with::
+Use a new backup filename. The following example uses the default database path and restricts access
+to the new backup to its owner. The ``umask`` does not change permissions on an existing file::
 
-    sqlite3 -readonly "$HOME/mss/colabdata/mscolab.db" ".backup '$HOME/mscolab-backup.db'"
+    (
+        umask 077
+        sqlite3 -readonly "$HOME/mss/colabdata/mscolab.db" ".backup '$HOME/mscolab-backup.db'"
+    )
 
 To restore the backup, stop MSColab and any other process using its database, then run the following commands.
 Only restore from an existing, non-empty backup file. This replaces the current database contents::
@@ -246,12 +250,12 @@ with `psql <https://www.postgresql.org/docs/current/app-psql.html>`_::
 
 To use the restored database for recovery, stop MSColab, update ``SQLALCHEMY_DATABASE_URI`` in
 ``mscolab_settings.py`` to point to ``mscolab_restored``, and restart the server.
-Use the database names and connection options for your PostgreSQL installation.
-Regular PostgreSQL dumps can also be scheduled using a cron job::
+Update any scheduled dumps to use the same database as MSColab. For example, after switching
+to ``mscolab_restored``, use that name with ``pg_dump -d`` in your cron script::
 
     #!/bin/bash
     timestamp=$(date +%Y%m%d_%H%M)
-    pg_dump -d mscolab -f "/home/mscolab/dump/$timestamp.sql"
+    pg_dump -d mscolab_restored -f "/home/mscolab/dump/$timestamp.sql"
 
 
 Database Migration from Version 8 or 9
