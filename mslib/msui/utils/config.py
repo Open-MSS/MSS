@@ -463,7 +463,8 @@ def _migrate_deprecated_keys(json_file_data, path):
         return json_file_data
 
     backup = path.with_suffix(".bak")
-    shutil.copyfile(path, backup)
+    if backup != path:  # the file can be such a backup itself
+        shutil.copyfile(path, backup)
     for old_key, new_key in DEPRECATED_KEY_ALIASES.items():
         if old_key in json_file_data:
             json_file_data.setdefault(new_key, json_file_data[old_key])

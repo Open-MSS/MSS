@@ -296,6 +296,13 @@ class TestConfigFileEncoding:
         assert config_file.with_suffix(".bak").read_bytes() == content
         assert config_loader(dataset="mscolab_local_data_dir") == "/data/Flüge “Á”"
 
+    def test_migrate_backup_file(self, tmp_path):
+        config_file = tmp_path / "msui_settings.bak"
+        self._write(config_file, {"mss_dir": "/data/Flüge"})
+        read_config_file(path=config_file)
+        assert config_loader(dataset="mscolab_local_data_dir") == "/data/Flüge"
+        assert json.loads(config_file.read_text(encoding="utf-8")) == {"mscolab_local_data_dir": "/data/Flüge"}
+
 
 class TestMergeDict:
     """
