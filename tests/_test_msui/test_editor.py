@@ -431,3 +431,36 @@ def test_save_old_value_after_failed_save(qtbot, tmp_path, method):
     _put_default_back(window, tmp_path)
     assert window.save_config()
     assert "num_interpolation_points" not in json.loads(Path(window.path).read_text())
+
+
+def test_bool_option_has_only_a_checkbox(qtbot):
+    """
+    A double click beside the checkbox of a boolean option opens no text field. The space key and a click on the
+    checkbox change the value (#3449)
+    """
+    key = "MSCOLAB_skip_archived_operations"
+    window = editor.ConfigurationEditorWindow()
+    window.show()
+    window.optCb.setCurrentText(key)
+    view = window.view
+    index = window.proxy_model.index(0, 1)
+    assert window.json_model.serialize()[key] is False
+
+    option = QtWidgets.QStyleOptionViewItem()
+    option.initFrom(view)
+    option.rect = view.visualRect(index)
+    option.features |= QtWidgets.QStyleOptionViewItem.HasCheckIndicator
+    checkbox = view.style().subElementRect(QtWidgets.QStyle.SE_ItemViewItemCheckIndicator, option, view)
+    beside = option.rect.center()
+    assert not checkbox.contains(beside)
+
+    qtbot.mouseClick(view.viewport(), QtCore.Qt.LeftButton, pos=beside)
+    qtbot.mouseDClick(view.viewport(), QtCore.Qt.LeftButton, pos=beside)
+    assert view.currentIndex() == index
+    assert view.viewport().findChildren(QtWidgets.QLineEdit) == []
+    assert window.json_model.serialize()[key] is False
+
+    qtbot.keyClick(view, QtCore.Qt.Key_Space)
+    assert window.json_model.serialize()[key] is True
+    qtbot.mouseClick(view.viewport(), QtCore.Qt.LeftButton, pos=checkbox.center())
+    assert window.json_model.serialize()[key] is False

@@ -139,10 +139,10 @@ class BoolType(DataType):
         item = super(BoolType, self).value_item(value, model, key)
         item.setCheckState(QtCore.Qt.Checked if value else QtCore.Qt.Unchecked)
         item.setData('', QtCore.Qt.DisplayRole)
+        # (mss) only the check box changes the value, an editable item opens a text field beside it
+        item.setEditable(False)
         if model.editable_values:
-            item.setFlags(
-                item.flags() | QtCore.Qt.ItemIsEditable |
-                QtCore.Qt.ItemIsUserCheckable)
+            item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable)
         return item
 
     def serialize(self, model, item, data, parent):
