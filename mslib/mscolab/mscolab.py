@@ -39,6 +39,7 @@ import flask_migrate
 from pathlib import Path
 
 from flask import current_app
+from sqlalchemy.engine import make_url
 
 from mslib import __version__
 from mslib.mscolab import migrations
@@ -172,6 +173,18 @@ def handle_db_reset(verbose=True):
         print("Database has been reset successfully!")
 
 
+def create_sqlite_database_dir():
+    """
+    Creates the directory of a SQLite database file, without it no new database can be created
+
+    Must be called in an application context. Other databases need nothing here, and the data directories of the
+    server are created by the actions that use them (handle_db_reset), not for every database action.
+    """
+    url = make_url(current_app.config["SQLALCHEMY_DATABASE_URI"])
+    if url.get_backend_name() == "sqlite" and url.database not in (None, "", ":memory:"):
+        Path(url.database).parent.mkdir(parents=True, exist_ok=True)
+
+
 def handle_db_seed():
     handle_db_reset(verbose=False)
     seed_data()
@@ -203,13 +216,14 @@ ADMIN_TOKEN = "{admin_token}"
 
 def pythonpath_command(settings_dir, windows=None):
     """
-    The shell command that adds settings_dir to the python path, for cmd.exe on Windows, else for a POSIX shell
+    The shell command that puts settings_dir in front of the python path and keeps its other directories, for
+    cmd.exe on Windows, else for a POSIX shell
     """
     if windows is None:
         windows = os.name == "nt"
     if windows:
-        return f"set PYTHONPATH={settings_dir}"
-    return f"export PYTHONPATH={shlex.quote(str(settings_dir))}"
+        return f"set PYTHONPATH={settings_dir};%PYTHONPATH%"
+    return f"export PYTHONPATH={shlex.quote(str(settings_dir))}${{PYTHONPATH:+:$PYTHONPATH}}"
 
 
 def handle_settings_init(settings_dir):
@@ -603,8 +617,8 @@ def _main():
 
     elif args.action == "db":
         with create_app().app_context():
-            # the directory of a new SQLite database has to exist, e.g. for the first db --seed of an installation
-            create_files()
+            # e.g. for the first db --seed of an installation
+            create_sqlite_database_dir()
             # a development database that ran an earlier state of the migration of the next release
             repair_schema()
             if args.reset:

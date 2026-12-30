@@ -35,11 +35,12 @@ import mock
 import argparse
 from pathlib import Path
 
+import flask
 from flask import current_app
 from mslib.mscolab.app import InsecureSecretError, MIN_ADMIN_TOKEN_LENGTH, MIN_SECRET_KEY_LENGTH, check_secret
 from mslib.mscolab.models import Operation, User, Permission
 from mslib.mscolab.mscolab import handle_db_reset, handle_db_seed, confirm_action, main, _is_database_file, \
-    handle_settings_init, pythonpath_command
+    handle_settings_init, pythonpath_command, create_sqlite_database_dir
 from mslib.mscolab.seed import add_operation
 
 
@@ -142,14 +143,20 @@ def test_handle_settings_init_removes_the_file_when_writing_fails(tmp_path):
 
 def test_pythonpath_command(tmp_path):
     settings_dir = tmp_path / "with space"
-    assert pythonpath_command(settings_dir, windows=True) == f"set PYTHONPATH={settings_dir}"
+    assert pythonpath_command(settings_dir, windows=True) == f"set PYTHONPATH={settings_dir};%PYTHONPATH%"
     command = pythonpath_command(settings_dir, windows=False)
     assert command.startswith("export PYTHONPATH=")
     if os.name == "posix":
-        # the shell gets the whole directory, also with a space in it
-        output = subprocess.run(["sh", "-c", f'{command}; printf %s "$PYTHONPATH"'],
-                                capture_output=True, text=True, check=True).stdout
-        assert output == str(settings_dir)
+        def pythonpath_after(command, pythonpath):
+            env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+            if pythonpath is not None:
+                env["PYTHONPATH"] = pythonpath
+            return subprocess.run(["sh", "-c", f'{command}; printf %s "$PYTHONPATH"'], env=env,
+                                  capture_output=True, text=True, check=True).stdout
+
+        # the shell gets the whole directory, also with a space in it, and keeps the directories set before
+        assert pythonpath_after(command, None) == str(settings_dir)
+        assert pythonpath_after(command, "/opt/site") == f"{settings_dir}:/opt/site"
 
 
 def test_main_settings_init(tmp_path):
@@ -163,30 +170,67 @@ def test_main_settings_init(tmp_path):
         assert exit_info.value.code == 1
 
 
-def test_main_seed_creates_the_data_directory(tmp_path):
+def _app_in(data_dir, database_dir):
     """
-    The first db --seed of an installation creates the directory of the SQLite database
+    An app with its data directories in data_dir and its SQLite database in database_dir
     """
     from mslib.mscolab.app import create_app
     from mslib.mscolab.conf import mscolab_settings
-    data_dir = tmp_path / "colabdata"
     config = types.SimpleNamespace(**{key: getattr(mscolab_settings, key)
                                       for key in dir(mscolab_settings) if key.isupper()})
     config.DATA_DIR = str(data_dir)
     config.OPERATIONS_DATA = str(data_dir / "filedata")
     config.UPLOAD_FOLDER = str(data_dir / "uploads")
     config.SSO_DIR = str(data_dir / "datasso")
-    config.SQLALCHEMY_DATABASE_URI = f"sqlite:///{data_dir / 'mscolab.db'}"
-    args = argparse.Namespace(version=False, action="db", reset=False, seed=True, repair_references=False,
-                              users_by_file=None, default_operation=False, add_all_to_all_operation=False,
-                              delete_users_by_file=False, yes=True)
-    app = create_app(config)
+    config.SQLALCHEMY_DATABASE_URI = f"sqlite:///{database_dir / 'mscolab.db'}"
+    return create_app(config)
+
+
+def _db_args(**actions):
+    args = dict(version=False, action="db", reset=False, seed=False, repair_references=False, users_by_file=None,
+                default_operation=False, add_all_to_all_operation=False, delete_users_by_file=False, yes=True)
+    args.update(actions)
+    return argparse.Namespace(**args)
+
+
+def test_main_seed_creates_the_data_directory(tmp_path):
+    """
+    The first db --seed of an installation creates the directory of the SQLite database
+    """
+    data_dir = tmp_path / "colabdata"
+    args = _db_args(seed=True)
+    app = _app_in(data_dir, data_dir)
     with mock.patch("mslib.mscolab.mscolab.argparse.ArgumentParser.parse_args", return_value=args), \
             mock.patch("mslib.mscolab.mscolab.create_app", return_value=app):
         main()
     assert (data_dir / "mscolab.db").exists()
     with app.app_context():
         assert User.query.filter_by(username="a").count() == 1
+
+
+def test_main_db_action_creates_only_the_database_directory(tmp_path):
+    """
+    A database action that uses no data files, e.g. --users_by_file, doesn't create the data directories, the
+    server may not be able to create them (e.g. on PostgreSQL); it creates only the directory of a SQLite database
+    """
+    data_dir = tmp_path / "colabdata"
+    database_dir = tmp_path / "database"
+    app = _app_in(data_dir, database_dir)
+    with mock.patch("mslib.mscolab.mscolab.argparse.ArgumentParser.parse_args", return_value=_db_args()), \
+            mock.patch("mslib.mscolab.mscolab.create_app", return_value=app):
+        main()
+    assert database_dir.is_dir()
+    assert not data_dir.exists()
+
+
+@pytest.mark.parametrize("uri", ["postgresql://user@localhost/mscolab", "sqlite://", "sqlite:///:memory:"])
+def test_create_sqlite_database_dir_without_a_database_file(tmp_path, monkeypatch, uri):
+    monkeypatch.chdir(tmp_path)
+    app = flask.Flask(__name__)
+    app.config["SQLALCHEMY_DATABASE_URI"] = uri
+    with app.app_context():
+        create_sqlite_database_dir()
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("settings_found, environment_key, hint", [
