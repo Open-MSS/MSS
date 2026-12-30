@@ -217,7 +217,25 @@ directly to the server, e.g. :code:`http://127.0.0.1:8087`, and refuse the endpo
 Backup Data Base
 ................
 
-Use the backup tools for the database configured by ``SQLALCHEMY_DATABASE_URI``.
+MSColab stores permissions in the database, but keeps flight tracks and uploads on disk.
+Restoring only the database can give an old operation's members access to a newer track
+if the operation path has been reused.
+
+**Backup** (SQLite or PostgreSQL):
+
+#. Stop MSColab and any other writers. Keep them stopped until the backup is complete.
+#. Back up the database configured by ``SQLALCHEMY_DATABASE_URI`` as shown below.
+#. Copy ``OPERATIONS_DATA`` and ``UPLOAD_FOLDER`` into the same backup set. Include the hidden
+   ``.git`` directories in the operation repositories. The default paths are
+   ``~/mss/colabdata/filedata`` and ``~/mss/colabdata/uploads``, respectively.
+
+**Recovery** (SQLite or PostgreSQL):
+
+#. Stop MSColab and any other processes using the database or files.
+   Save the current database separately and move both current directories aside so you can roll back.
+#. Restore the database and both directories from the same backup set. Restore the files
+   into empty locations at the configured paths, preserving ownership and permissions.
+   Restart MSColab only after all three have been restored and verified.
 
 For SQLite, use the `sqlite3 command-line shell <https://www.sqlite.org/cli.html>`_.
 Use a new backup filename. The following example uses the default database path and restricts access
@@ -228,7 +246,7 @@ to the new backup to its owner. The ``umask`` does not change permissions on an 
         sqlite3 -readonly "$HOME/mss/colabdata/mscolab.db" ".backup '$HOME/mscolab-backup.db'"
     )
 
-To restore the backup, stop MSColab and any other process using its database, then run the following commands.
+To restore the SQLite database while MSColab is stopped, run the following commands.
 Only restore from an existing, non-empty backup file. This replaces the current database contents::
 
     if [ -s "$HOME/mscolab-backup.db" ]; then
@@ -248,8 +266,10 @@ with `psql <https://www.postgresql.org/docs/current/app-psql.html>`_::
 
     psql -d mscolab_restored -v ON_ERROR_STOP=1 -f output.sql
 
-To use the restored database for recovery, stop MSColab, update ``SQLALCHEMY_DATABASE_URI`` in
-``mscolab_settings.py`` to point to ``mscolab_restored``, and restart the server.
+Before restarting MSColab, update ``SQLALCHEMY_DATABASE_URI`` in ``mscolab_settings.py`` to point
+to ``mscolab_restored`` and verify that the matching files are in place.
+
+A scheduled database dump alone does not back up the operation files or uploads.
 Update any scheduled dumps to use the same database as MSColab. For example, after switching
 to ``mscolab_restored``, use that name with ``pg_dump -d`` in your cron script::
 
