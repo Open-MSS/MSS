@@ -464,3 +464,61 @@ def test_bool_option_has_only_a_checkbox(qtbot):
     assert window.json_model.serialize()[key] is True
     qtbot.mouseClick(view.viewport(), QtCore.Qt.LeftButton, pos=checkbox.center())
     assert window.json_model.serialize()[key] is False
+
+
+def _select_option(window, name):
+    """Select the row of one option in the view, as clicking it would."""
+    for row in range(window.proxy_model.rowCount(QtCore.QModelIndex())):
+        index = window.proxy_model.index(row, 0)
+        if index.data() == name:
+            window.view.selectionModel().select(
+                index, QtCore.QItemSelectionModel.ClearAndSelect | QtCore.QItemSelectionModel.Rows)
+            return index
+    raise AssertionError(f"option {name} is not in the view")
+
+
+def _tick(window, name):
+    """Tick the checkbox of a boolean option, as the user would."""
+    for row in range(window.json_model.rowCount()):
+        if window.json_model.index(row, 0).data() == name:
+            window.json_model.itemFromIndex(window.json_model.index(row, 1)).setCheckState(QtCore.Qt.Checked)
+            return
+    raise AssertionError(f"option {name} is not in the model")
+
+
+def test_restore_defaults_restores_a_checkbox(qtbot, tmp_path):
+    """
+    An option that is a checkbox keeps its value in the check state, not in the text beside it (#3457)
+    """
+    window = editor.ConfigurationEditorWindow()
+    window.path = str(tmp_path / "msui_settings.json")
+    _tick(window, "MSCOLAB_skip_archived_operations")
+    assert window.json_model.serialize()["MSCOLAB_skip_archived_operations"] is True
+
+    _select_option(window, "MSCOLAB_skip_archived_operations")
+    window.restore_defaults()
+
+    assert window.json_model.serialize()["MSCOLAB_skip_archived_operations"] is False
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.No):
+        window.close()
+
+
+def test_restore_defaults_with_the_option_filter_leaves_other_options_alone(qtbot, tmp_path):
+    """
+    Under the filter the selected row is a row of the proxy model, which is another option in
+    the model behind it (#3457)
+    """
+    window = editor.ConfigurationEditorWindow()
+    window.path = str(tmp_path / "msui_settings.json")
+    _tick(window, "MSCOLAB_skip_archived_operations")
+    before = window.json_model.serialize()["filepicker_default"]
+
+    window.optCb.setCurrentText("MSCOLAB_skip_archived_operations")
+    _select_option(window, "MSCOLAB_skip_archived_operations")
+    window.restore_defaults()
+
+    data = window.json_model.serialize()
+    assert data["MSCOLAB_skip_archived_operations"] is False
+    assert data["filepicker_default"] == before
+    with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.No):
+        window.close()

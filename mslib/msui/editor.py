@@ -504,9 +504,19 @@ class ConfigurationEditorWindow(QtWidgets.QMainWindow, ui_conf.Ui_ConfigurationE
         for index in selected_indexes:
             # check if root option and present in mss_default.key_value_options
             if not index.parent().isValid() and index.data() in mss_default.key_value_options:
-                value_index = self.json_model.index(index.row(), 1, QtCore.QModelIndex())
+                # index is an index of the proxy model, whose rows are the rows that pass the
+                # option filter, so the row of the option in the model behind it can be another one
+                source_index = self.proxy_model.mapToSource(index)
+                value_index = self.json_model.index(source_index.row(), 1, QtCore.QModelIndex())
                 value_item = self.json_model.itemFromIndex(value_index)
-                value_item.setData(default_options[index.data()], QtCore.Qt.DisplayRole)
+                default_value = default_options[index.data()]
+                if isinstance(default_value, bool):
+                    # A bool keeps its value in the check state, with no text beside it,
+                    # as BoolType.value_item sets it up and BoolType.serialize reads it
+                    value_item.setCheckState(QtCore.Qt.Checked if default_value else QtCore.Qt.Unchecked)
+                    value_item.setData('', QtCore.Qt.DisplayRole)
+                else:
+                    value_item.setData(default_value, QtCore.Qt.DisplayRole)
                 continue
 
             root_index, parent_list = get_root_index(index, parents=True)
