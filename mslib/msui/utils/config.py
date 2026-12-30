@@ -32,6 +32,7 @@ import difflib
 import json
 import logging
 import os
+import shutil
 from pathlib import Path
 
 from mslib.utils import FatalUserError
@@ -440,6 +441,18 @@ DEPRECATED_KEY_ALIASES = {
 }
 
 
+def _read_config_text(path):
+    """
+    The text of a settings file, which is UTF-8 on every system
+
+    A file saved in the encoding of the locale, e.g. by an editor on Windows, still opens on that system.
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return path.read_text()
+
+
 def _migrate_deprecated_keys(json_file_data, path):
     """
     Renames deprecated keys found in an already-parsed settings file in place,
@@ -450,7 +463,8 @@ def _migrate_deprecated_keys(json_file_data, path):
         return json_file_data
 
     backup = path.with_suffix(".bak")
-    backup.write_text(path.read_text())
+    if backup != path:  # the file can be such a backup itself
+        shutil.copyfile(path, backup)
     for old_key, new_key in DEPRECATED_KEY_ALIASES.items():
         if old_key in json_file_data:
             json_file_data.setdefault(new_key, json_file_data[old_key])
@@ -474,7 +488,7 @@ def read_config_file(path=constants.MSUI_SETTINGS):
     path = Path(path).resolve()
     if path.exists():
         json_file_data = {}
-        file_content = path.read_text()
+        file_content = _read_config_text(path)
         try:
             json_file_data = json.loads(file_content, object_pairs_hook=dict_raise_on_duplicates_empty)
         except json.JSONDecodeError as e:
@@ -517,7 +531,7 @@ def modify_config_file(data, path=constants.MSUI_SETTINGS):
     if path.exists():
         json_file_data = {}
         try:
-            file_content = path.read_text()
+            file_content = _read_config_text(path)
             json_file_data = json.loads(file_content, object_pairs_hook=dict_raise_on_duplicates_empty)
             json_file_data_copy = copy.deepcopy(json_file_data)
             for key in data:
