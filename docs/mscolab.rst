@@ -228,6 +228,9 @@ if the operation path has been reused.
 #. Copy ``OPERATIONS_DATA`` and ``UPLOAD_FOLDER`` into the same backup set. Include the hidden
    ``.git`` directories in the operation repositories. The default paths are
    ``~/mss/colabdata/filedata`` and ``~/mss/colabdata/uploads``, respectively.
+#. Preserve symbolic links to operation directories. If a link points outside the
+   directories copied above, record its target path and back up the target repository,
+   including its ``.git`` directory, in the same backup set.
 
 **Recovery** (SQLite or PostgreSQL):
 
@@ -235,7 +238,9 @@ if the operation path has been reused.
    Save the current database separately and move both current directories aside so you can roll back.
 #. Restore the database and both directories from the same backup set. Restore the files
    into empty locations at the configured paths, preserving ownership and permissions.
-   Restart MSColab only after all three have been restored and verified.
+#. Move any existing external targets aside and restore the saved repositories to their
+   original paths. Check that each link resolves to the restored repository.
+#. Restart MSColab only after verifying the database, tracks and uploads.
 
 For SQLite, use the `sqlite3 command-line shell <https://www.sqlite.org/cli.html>`_.
 Use a new backup filename. The following example uses the default database path and restricts access
