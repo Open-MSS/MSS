@@ -233,6 +233,27 @@ def test_create_sqlite_database_dir_without_a_database_file(tmp_path, monkeypatc
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("uri, created", [
+    ("sqlite:///nested/mscolab.db", "instance/nested"),
+    ("sqlite:///file:nested/mscolab.db?uri=true", "instance/nested"),
+    ("sqlite:///{tmp_path}/absolute/mscolab.db", "absolute"),
+    ("sqlite:///file:{tmp_path}/absolute/mscolab.db?uri=true", "absolute"),
+])
+def test_create_sqlite_database_dir(tmp_path, monkeypatch, uri, created):
+    """
+    The directory is created where Flask-SQLAlchemy opens the database, a relative path in the instance path
+    """
+    working_dir = tmp_path / "working_dir"
+    working_dir.mkdir()
+    monkeypatch.chdir(working_dir)
+    app = flask.Flask(__name__, instance_path=str(tmp_path / "instance"))
+    app.config["SQLALCHEMY_DATABASE_URI"] = uri.format(tmp_path=tmp_path)
+    with app.app_context():
+        create_sqlite_database_dir()
+    assert (tmp_path / created).is_dir()
+    assert list(working_dir.iterdir()) == []
+
+
 @pytest.mark.parametrize("settings_found, environment_key, hint", [
     (False, None, True), (True, None, False),
     # MSCOLAB_SECRET_KEY wins over the settings, new settings wouldn't help

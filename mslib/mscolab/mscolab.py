@@ -178,11 +178,20 @@ def create_sqlite_database_dir():
     Creates the directory of a SQLite database file, without it no new database can be created
 
     Must be called in an application context. Other databases need nothing here, and the data directories of the
-    server are created by the actions that use them (handle_db_reset), not for every database action.
+    server are created by the actions that use them (handle_db_reset), not for every database action. A relative
+    path is resolved against the instance path of the app, as Flask-SQLAlchemy opens it.
     """
     url = make_url(current_app.config["SQLALCHEMY_DATABASE_URI"])
-    if url.get_backend_name() == "sqlite" and url.database not in (None, "", ":memory:"):
-        Path(url.database).parent.mkdir(parents=True, exist_ok=True)
+    if url.get_backend_name() != "sqlite" or url.database in (None, "", ":memory:"):
+        return
+    database = url.database
+    if url.query.get("uri"):
+        # sqlite:///file:path?uri=true
+        database = database.removeprefix("file:")
+    path = Path(database)
+    if not path.is_absolute():
+        path = Path(current_app.instance_path) / path
+    path.parent.mkdir(parents=True, exist_ok=True)
 
 
 def handle_db_seed():
