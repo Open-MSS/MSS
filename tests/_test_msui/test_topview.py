@@ -135,6 +135,19 @@ class Test_MSSTopViewWindow:
         yield
         self.window.hide()
 
+    def test_layer_url_with_a_port(self):
+        # autoplot takes the server URL of the selected layer, a port must not cut it
+        self.window.layer_val_changed("http://localhost:8081/: Divergence | ecmwf_EUR_LL015.PLDiv01")
+        assert self.window.currurl == "http://localhost:8081/"
+        assert self.window.currlayer == "ecmwf_EUR_LL015.PLDiv01"
+        self.window.layer_val_changed("https://example.org/wms: Temperature | t")
+        assert self.window.currurl == "https://example.org/wms"
+        assert self.window.currlayer == "t"
+        # a title can contain " | " too, the name is after the last one
+        self.window.layer_val_changed("http://localhost:8081/: Wind | Speed | wind")
+        assert self.window.currurl == "http://localhost:8081/"
+        assert self.window.currlayer == "wind"
+
     def test_tutorial_mode_mirrors_flighttrack_to_ftml(self):
         """
         In tutorial mode the displayed flight track is silently written to a
