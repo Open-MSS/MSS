@@ -110,6 +110,16 @@ def test_handle_settings_init_relative_dir(tmp_path, monkeypatch, capsys):
     assert pythonpath_command(tmp_path / "colab") in capsys.readouterr().out
 
 
+def test_handle_settings_init_refuses_the_path_separator(tmp_path, capsys):
+    """
+    A directory with the separator of the python path in its name can't be added to PYTHONPATH
+    """
+    settings_dir = tmp_path / f"with{os.pathsep}separator"
+    assert handle_settings_init(settings_dir) is None
+    assert "Choose a directory without it" in capsys.readouterr().err
+    assert not settings_dir.exists()
+
+
 def test_handle_settings_init_removes_the_file_when_writing_fails(tmp_path):
     """
     A failed write leaves no empty or partly written file, which would block the next try

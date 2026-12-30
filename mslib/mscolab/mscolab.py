@@ -218,9 +218,14 @@ def handle_settings_init(settings_dir):
 
     On POSIX systems the file is readable only by its owner (mode 600). On Windows it gets the permissions of
     settings_dir, which has to be a directory only its owner can read, e.g. the default ~/mss in the user profile.
-    An existing file is never overwritten. Returns the path of the new file, or None if it exists already.
+    An existing file is never overwritten. Returns the path of the new file, or None if it exists already or
+    settings_dir can't be in the python path.
     """
     settings_dir = Path(settings_dir).expanduser().absolute()
+    if os.pathsep in str(settings_dir):
+        print(f'mscolab: "{settings_dir}" contains "{os.pathsep}", which separates the directories of the python '
+              f'path. Choose a directory without it.', file=sys.stderr)
+        return None
     settings_file = settings_dir / "mscolab_settings.py"
     use_it = (f"To use it, add its directory to your python path, e.g.\n"
               f"    {pythonpath_command(settings_dir)}")
