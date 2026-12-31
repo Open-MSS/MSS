@@ -29,7 +29,7 @@ import json
 import mock
 import pytest
 
-from PyQt5 import QtCore, QtTest, QtWidgets
+from PyQt5 import QtCore, QtGui, QtTest, QtWidgets
 from tests import constants
 from mslib.msui import mscolab
 from mslib.msui import msui
@@ -126,6 +126,74 @@ class Test_MscolabAdminWindow:
         self.admin_window.modifyUsersPermissionFilter.currentTextChanged.emit("admin")
         visible_row_count = self._get_visible_row_count(self.admin_window.modifyUsersTable)
         assert visible_row_count == 0
+
+    @pytest.mark.parametrize("name, users", [("addUsers", ["name1", "name2"]), ("modifyUsers", ["example", "viewer"])])
+    def test_selected_user_stays_visible(self, name, users):
+        """
+        Searching for another user doesn't hide a selected one: the buttons, e.g. "Delete", apply to both
+        """
+        table = getattr(self.admin_window, f"{name}Table")
+        search = getattr(self.admin_window, f"{name}Search")
+        for user in users:
+            search.setText(user)
+            QtTest.QTest.mouseClick(table.viewport(), QtCore.Qt.LeftButton, pos=self._get_position(table, user))
+        assert self._get_visible_users(table) == users
+        assert self._get_selected_users(table) == users
+
+    @pytest.mark.parametrize("name, button, users", [("addUsers", "deselectAllAddBtn", ["name1", "name2"]),
+                                                     ("modifyUsers", "deselectAllModifyBtn", ["example", "viewer"])])
+    def test_deselected_user_is_hidden(self, name, button, users):
+        """
+        A user that doesn't match the search disappears when it is deselected
+        """
+        table = getattr(self.admin_window, f"{name}Table")
+        self._select_users(table, users)
+        getattr(self.admin_window, f"{name}Search").setText("other")
+        assert self._get_visible_users(table) == users
+        # the mouse moves a little during the click: this must not deselect the next user, which moves up
+        pos = self._get_position(table, users[0])
+        QtTest.QTest.mousePress(table.viewport(), QtCore.Qt.LeftButton, pos=pos)
+        pos += QtCore.QPoint(1, 0)
+        QtWidgets.QApplication.sendEvent(table.viewport(), QtGui.QMouseEvent(
+            QtCore.QEvent.MouseMove, pos, QtCore.Qt.LeftButton, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier))
+        QtTest.QTest.mouseRelease(table.viewport(), QtCore.Qt.LeftButton, pos=pos)
+        assert self._get_visible_users(table) == users[1:]
+        assert self._get_selected_users(table) == users[1:]
+        QtTest.QTest.mouseClick(getattr(self.admin_window, button), QtCore.Qt.LeftButton)
+        assert self._get_visible_users(table) == []
+
+    @pytest.mark.parametrize("next_is_selected", [True, False])
+    @pytest.mark.parametrize("name, users", [("addUsers", ["name1", "name2"]), ("modifyUsers", ["example", "viewer"])])
+    def test_double_click_changes_only_one_user(self, name, users, next_is_selected):
+        """
+        The first click of a double-click hides the user, so the second one is on the next user, which moves up
+        """
+        table = getattr(self.admin_window, f"{name}Table")
+        search = getattr(self.admin_window, f"{name}Search")
+        if next_is_selected:
+            self._select_users(table, users)
+            search.setText("other")
+        else:
+            QtTest.QTest.mouseClick(table.viewport(), QtCore.Qt.LeftButton, pos=self._get_position(table, users[0]))
+            search.setText(users[1])
+        assert self._get_visible_users(table) == users
+        # the order of the events of a real double-click: QTest.mouseDClick sends a different one
+        pos = self._get_position(table, users[0])
+        QtTest.QTest.mousePress(table.viewport(), QtCore.Qt.LeftButton, pos=pos)
+        QtTest.QTest.mouseRelease(table.viewport(), QtCore.Qt.LeftButton, pos=pos)
+        QtWidgets.QApplication.sendEvent(table.viewport(), QtGui.QMouseEvent(
+            QtCore.QEvent.MouseButtonDblClick, pos, QtCore.Qt.LeftButton, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier))
+        QtTest.QTest.mouseRelease(table.viewport(), QtCore.Qt.LeftButton, pos=pos)
+        assert self._get_visible_users(table) == users[1:]
+        assert self._get_selected_users(table) == (users[1:] if next_is_selected else [])
+
+    def test_permission_filter_and_selected_users(self):
+        table = self.admin_window.modifyUsersTable
+        self._select_users(table, ["example", "viewer"])
+        self.admin_window.modifyUsersPermissionFilter.setCurrentText("viewer")
+        assert self._get_visible_users(table) == ["example", "viewer"]
+        QtTest.QTest.mouseClick(table.viewport(), QtCore.Qt.LeftButton, pos=self._get_position(table, "example"))
+        assert self._get_visible_users(table) == ["viewer"]
 
     def test_add_permissions(self):
         len_unadded_users = self.admin_window.addUsersTable.rowCount()
@@ -239,6 +307,17 @@ class Test_MscolabAdminWindow:
                 point = table.visualItemRect(item).center()
                 QtTest.QTest.mouseClick(table.viewport(), QtCore.Qt.LeftButton, pos=point)
         assert len(table.selectionModel().selectedRows()) == 2
+
+    def _get_position(self, table, user):
+        # the first column has the names, "viewer" is an access level too
+        item = next(i for i in table.findItems(user, QtCore.Qt.MatchExactly) if i.column() == 0)
+        return table.visualItemRect(item).center()
+
+    def _get_visible_users(self, table):
+        return [table.item(row, 0).text() for row in range(table.rowCount()) if not table.isRowHidden(row)]
+
+    def _get_selected_users(self, table):
+        return [table.item(row, 0).text() for row in range(table.rowCount()) if table.item(row, 0).isSelected()]
 
     def _get_visible_row_count(self, table):
         visible_row_count = 0
