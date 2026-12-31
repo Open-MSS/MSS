@@ -100,6 +100,58 @@ def test_handle_settings_init(tmp_path, capsys):
     assert other_settings["SECRET_KEY"] != settings["SECRET_KEY"]
 
 
+posix_only = pytest.mark.skipif(os.name != "posix", reason="owner and mode of files are checked on POSIX only")
+
+
+@posix_only
+def test_handle_settings_init_creates_a_private_directory(tmp_path, capsys):
+    old_umask = os.umask(0o002)
+    try:
+        settings_file = handle_settings_init(tmp_path / "mss")
+    finally:
+        os.umask(old_umask)
+    assert settings_file is not None
+    assert stat.S_IMODE((tmp_path / "mss").stat().st_mode) == 0o700
+
+
+@posix_only
+@pytest.mark.parametrize("not_owned, mode, reason", [
+    (False, 0o777, "can be written by others"), (False, 0o720, "can be written by others"),
+    (True, 0o700, "is not owned by you"),
+])
+def test_handle_settings_init_refuses_a_directory_of_others(tmp_path, capsys, not_owned, mode, reason):
+    """
+    Others could put modules into a directory they own or can write to, the python path would run them
+    """
+    settings_dir = tmp_path / "shared"
+    settings_dir.mkdir()
+    settings_dir.chmod(mode)
+    uid = os.geteuid() + 1 if not_owned else os.geteuid()
+    with mock.patch("mslib.mscolab.mscolab.os.geteuid", return_value=uid):
+        assert handle_settings_init(settings_dir) is None
+    err = capsys.readouterr().err
+    assert reason in err
+    assert "PYTHONPATH" not in err
+    assert not (settings_dir / "mscolab_settings.py").exists()
+
+
+@posix_only
+def test_handle_settings_init_existing_file_of_others(tmp_path, capsys):
+    """
+    An existing file that others can write to isn't offered for the python path
+    """
+    settings_dir = tmp_path / "mss"
+    settings_dir.mkdir(mode=0o700)
+    settings_file = settings_dir / "mscolab_settings.py"
+    settings_file.write_text("import os\n", encoding="utf-8")
+    settings_file.chmod(0o666)
+    assert handle_settings_init(settings_dir) is None
+    err = capsys.readouterr().err
+    assert "exists already and can be written by others" in err
+    assert "PYTHONPATH" not in err
+    assert settings_file.read_text(encoding="utf-8") == "import os\n"
+
+
 def test_handle_settings_init_relative_dir(tmp_path, monkeypatch, capsys):
     """
     The python path of a relative --dir is absolute, so it works from every working directory
@@ -223,10 +275,14 @@ def test_main_db_action_creates_only_the_database_directory(tmp_path):
     assert not data_dir.exists()
 
 
-@pytest.mark.parametrize("uri", ["postgresql://user@localhost/mscolab", "sqlite://", "sqlite:///:memory:"])
+@pytest.mark.parametrize("uri", [
+    "postgresql://user@localhost/mscolab", "sqlite://", "sqlite:///:memory:",
+    # SQLite URIs are left to the administrator
+    "sqlite:///file:nested/mscolab.db?uri=true", "sqlite:///file:nested/memdb?mode=memory&cache=shared&uri=true",
+])
 def test_create_sqlite_database_dir_without_a_database_file(tmp_path, monkeypatch, uri):
     monkeypatch.chdir(tmp_path)
-    app = flask.Flask(__name__)
+    app = flask.Flask(__name__, instance_path=str(tmp_path / "instance"))
     app.config["SQLALCHEMY_DATABASE_URI"] = uri
     with app.app_context():
         create_sqlite_database_dir()
@@ -235,9 +291,7 @@ def test_create_sqlite_database_dir_without_a_database_file(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("uri, created", [
     ("sqlite:///nested/mscolab.db", "instance/nested"),
-    ("sqlite:///file:nested/mscolab.db?uri=true", "instance/nested"),
     ("sqlite:///{tmp_path}/absolute/mscolab.db", "absolute"),
-    ("sqlite:///file:{tmp_path}/absolute/mscolab.db?uri=true", "absolute"),
 ])
 def test_create_sqlite_database_dir(tmp_path, monkeypatch, uri, created):
     """

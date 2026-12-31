@@ -33,6 +33,7 @@ import shutil
 import sys
 import secrets
 import shlex
+import stat
 import subprocess  # nosec B404  # runs fixed admin commands, see below
 import git
 import flask_migrate
@@ -179,19 +180,17 @@ def create_sqlite_database_dir():
 
     Must be called in an application context. Other databases need nothing here, and the data directories of the
     server are created by the actions that use them (handle_db_reset), not for every database action. A relative
-    path is resolved against the instance path of the app, as Flask-SQLAlchemy opens it.
+    path is resolved against the instance path of the app, as Flask-SQLAlchemy opens it. A SQLite URI
+    (sqlite:///file:...?uri=true) is left to the administrator who wrote it: its path can be escaped, a drive path
+    on Windows or a database in memory (mode=memory).
     """
     url = make_url(current_app.config["SQLALCHEMY_DATABASE_URI"])
-    if url.get_backend_name() != "sqlite" or url.database in (None, "", ":memory:"):
+    if url.get_backend_name() != "sqlite" or url.database in (None, "", ":memory:") or url.query.get("uri"):
         return
     database = url.database
-    if url.query.get("uri"):
-        # sqlite:///file:path?uri=true
-        database = database.removeprefix("file:")
-    path = Path(database)
-    if not path.is_absolute():
-        path = Path(current_app.instance_path) / path
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if not os.path.isabs(database):
+        database = os.path.join(current_app.instance_path, database)
+    Path(database).parent.mkdir(parents=True, exist_ok=True)
 
 
 def handle_db_seed():
@@ -235,14 +234,30 @@ def pythonpath_command(settings_dir, windows=None):
     return f"export PYTHONPATH={shlex.quote(str(settings_dir))}${{PYTHONPATH:+:$PYTHONPATH}}"
 
 
+def not_private_reason(path):
+    """
+    Why others could change path, or None: if they own it or can write to it, they can also put a module into a
+    directory of the python path, which then runs as the code of the user. Checked on POSIX systems only.
+    """
+    if os.name != "posix":
+        return None
+    status = path.stat()
+    if status.st_uid != os.geteuid():
+        return "is not owned by you"
+    if status.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return "can be written by others"
+    return None
+
+
 def handle_settings_init(settings_dir):
     """
     Creates mscolab_settings.py with random keys in settings_dir
 
     On POSIX systems the file is readable only by its owner (mode 600). On Windows it gets the permissions of
     settings_dir, which has to be a directory only its owner can read, e.g. the default ~/mss in the user profile.
-    An existing file is never overwritten. Returns the path of the new file, or None if it exists already or
-    settings_dir can't be in the python path.
+    An existing file is never overwritten. A new settings_dir gets mode 700. On POSIX systems a settings_dir or an
+    existing file that others own or can write to is refused, its directory would be in the python path. Returns the
+    path of the new file, or None if it exists already or settings_dir can't be in the python path.
     """
     settings_dir = Path(settings_dir).expanduser().absolute()
     if os.pathsep in str(settings_dir):
@@ -252,13 +267,22 @@ def handle_settings_init(settings_dir):
     settings_file = settings_dir / "mscolab_settings.py"
     use_it = (f"To use it, add its directory to your python path, e.g.\n"
               f"    {pythonpath_command(settings_dir)}")
-    settings_dir.mkdir(parents=True, exist_ok=True)
+    settings_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    reason = not_private_reason(settings_dir)
+    if reason is not None:
+        print(f'mscolab: "{settings_dir}" {reason}, but every module in a directory of the python path can run as '
+              f'your code. Choose a directory that you own and only you can write to (chmod go-w).', file=sys.stderr)
+        return None
     content = SETTINGS_FILE_TEMPLATE.format(secret_key=secrets.token_urlsafe(32),
                                             admin_token=secrets.token_urlsafe(32))
     try:
         fd = os.open(settings_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        print(f'mscolab: "{settings_file}" exists already, it is not overwritten.\n{use_it}', file=sys.stderr)
+        reason = not_private_reason(settings_file)
+        if reason is not None:
+            print(f'mscolab: "{settings_file}" exists already and {reason}: don\'t use it.', file=sys.stderr)
+        else:
+            print(f'mscolab: "{settings_file}" exists already, it is not overwritten.\n{use_it}', file=sys.stderr)
         return None
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fobj:
