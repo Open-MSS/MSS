@@ -156,6 +156,23 @@ def test_load_from_csv_with_line_break_in_header(tmp_path, delimiter):
     assert [(wp.location, wp.comments) for wp in loaded] == [("Anchorage", "start"), ("Adak, AK", "last; stop")]
 
 
+@pytest.mark.parametrize("last", ["note;point;1;2;3;4;5;6;end", "last"])
+@pytest.mark.parametrize("delimiter", [";", ",", "\t"])
+def test_load_from_csv_with_numbers_in_comment(tmp_path, delimiter, last):
+    # split at ";", the first waypoint has numbers in the columns of a waypoint, too
+    comment = "note;point;1;2;3;4;5;6;end"
+    filename = tmp_path / "numbers.csv"
+    with open(filename, "w", newline="") as f:
+        std_csv.writer(f, delimiter=delimiter).writerows([
+            ["numbers"],
+            ["Index", "Location", "Lat", "Lon", "Flightlevel", "Pressure", "Leg", "Cum", "Comments"],
+            ["0", "Anchorage", "61.168", "-149.960", "350.000", "238.416", "0.000", "0.000", comment],
+            ["1", "Adak", "51.878", "-176.646", "350.000", "238.416", "0.000", "0.000", last]])
+    _, loaded = csv.load_from_csv(str(filename))
+    assert [(wp.location, wp.lat, wp.lon, wp.comments) for wp in loaded] == [
+        ("Anchorage", 61.168, -149.960, comment), ("Adak", 51.878, -176.646, last)]
+
+
 def test_load_from_csv_without_waypoints(tmp_path):
     filename = tmp_path / "other.csv"
     filename.write_text("other\nIndex;Location\n0;Anchorage\n1;Adak\n")
