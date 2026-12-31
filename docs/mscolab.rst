@@ -30,9 +30,8 @@ and :code:`ADMIN_TOKEN` in :code:`~/mss` (another directory with :code:`--dir`).
 read it; on Windows it gets the permissions of its directory, so keep it in a directory only you can read, like the
 default in your profile. It never overwrites an existing file. On Linux and macOS it refuses a directory or an
 existing file that someone else owns or can write to, and a directory inside one where others could replace it,
-also behind a link: everything in a directory of the python path can run as your code. Your private group (umask 002)
-counts as yours. Add its directory to your python path, e.g.
-:code:`export PYTHONPATH=~/mss`. Replace the keys with keys of your own before others can reach the server.
+also behind a link: everything in a directory of the python path can run as your code. Add its directory to your
+python path, e.g. :code:`export PYTHONPATH=~/mss`. Replace the keys with keys of your own before others can reach the server.
 
 .. _configuration-mscolab:
 

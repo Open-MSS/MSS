@@ -40,7 +40,7 @@ from flask import current_app
 from mslib.mscolab.app import InsecureSecretError, MIN_ADMIN_TOKEN_LENGTH, MIN_SECRET_KEY_LENGTH, check_secret
 from mslib.mscolab.models import Operation, User, Permission
 from mslib.mscolab.mscolab import handle_db_reset, handle_db_seed, confirm_action, main, _is_database_file, \
-    handle_settings_init, pythonpath_command, create_sqlite_database_dir, writable_by_others
+    handle_settings_init, pythonpath_command, create_sqlite_database_dir
 from mslib.mscolab.seed import add_operation
 
 
@@ -127,10 +127,7 @@ def test_handle_settings_init_refuses_a_directory_of_others(tmp_path, capsys, no
     settings_dir.mkdir()
     settings_dir.chmod(mode)
     uid = os.geteuid() + 1 if not_owned else os.geteuid()
-    # a group that others are members of
-    team = types.SimpleNamespace(gr_name="team", gr_mem=["other"])
-    with mock.patch("mslib.mscolab.mscolab.os.geteuid", return_value=uid), \
-            mock.patch("grp.getgrgid", return_value=team):
+    with mock.patch("mslib.mscolab.mscolab.os.geteuid", return_value=uid):
         assert handle_settings_init(settings_dir) is None
     err = capsys.readouterr().err
     assert reason in err
@@ -153,38 +150,6 @@ def test_handle_settings_init_refuses_a_directory_others_can_replace(tmp_path, c
 
     shared.chmod(0o1777)
     assert handle_settings_init(shared / "mss") == shared / "mss" / "mscolab_settings.py"
-
-
-@posix_only
-@pytest.mark.parametrize("mode, gid, group, members, writable", [
-    (0o755, 1000, "alice", [], False),
-    (0o757, 1000, "alice", [], True),
-    # the private group of alice, umask 002
-    (0o775, 1000, "alice", [], False),
-    (0o775, 1000, "alice", ["alice"], False),
-    (0o775, 1000, "alice", ["bob"], True),
-    (0o775, 1000, "alice", ["alice", "bob"], True),
-    (0o775, 1000, "team", [], True),
-    (0o775, 2000, "alice", [], True),
-])
-def test_writable_by_others(mode, gid, group, members, writable):
-    user = types.SimpleNamespace(pw_name="alice", pw_gid=1000)
-    with mock.patch("pwd.getpwuid", return_value=user), \
-            mock.patch("grp.getgrgid", return_value=types.SimpleNamespace(gr_name=group, gr_mem=members)):
-        assert writable_by_others(types.SimpleNamespace(st_mode=stat.S_IFDIR | mode, st_gid=gid)) is writable
-
-
-@posix_only
-def test_handle_settings_init_private_group(tmp_path, capsys):
-    """
-    With umask 002 directories are writable by the private group of the user, which has no other members
-    """
-    settings_dir = tmp_path / "mss"
-    settings_dir.mkdir()
-    settings_dir.chmod(0o775)
-    with mock.patch("mslib.mscolab.mscolab.writable_by_others",
-                    side_effect=lambda status: bool(status.st_mode & stat.S_IWOTH)):
-        assert handle_settings_init(settings_dir) == settings_dir / "mscolab_settings.py"
 
 
 @posix_only

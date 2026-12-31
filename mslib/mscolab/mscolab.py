@@ -234,27 +234,6 @@ def pythonpath_command(settings_dir, windows=None):
     return f"export PYTHONPATH={shlex.quote(str(settings_dir))}${{PYTHONPATH:+:$PYTHONPATH}}"
 
 
-def writable_by_others(status):
-    """
-    If others can write to the file or directory of status. Write access for the group counts only if the group is
-    not the private group of the user (umask 002 on e.g. Debian, Ubuntu or Fedora): the primary group of the user,
-    with the name of the user and no other members (/etc/group may list the user itself).
-    """
-    if status.st_mode & stat.S_IWOTH:
-        return True
-    if not status.st_mode & stat.S_IWGRP:
-        return False
-    import grp
-    import pwd
-    try:
-        user = pwd.getpwuid(os.geteuid())
-        group = grp.getgrgid(status.st_gid)
-    except KeyError:
-        return True
-    return not (status.st_gid == user.pw_gid and group.gr_name == user.pw_name
-                and set(group.gr_mem) <= {user.pw_name})
-
-
 def not_private_reason(path, parents=False):
     """
     Why others could change path, or None: if they own it or can write to it, they can also put a module into a
@@ -273,11 +252,11 @@ def not_private_reason(path, parents=False):
         return f"can't be checked ({error.strerror if isinstance(error, OSError) else error})"
     if status.st_uid != os.geteuid():
         return "is not owned by you"
-    if writable_by_others(status):
+    if status.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
         return "can be written by others"
     for parent, parent_status in above:
         if parent_status.st_uid not in (0, os.geteuid()) or (
-                writable_by_others(parent_status) and not parent_status.st_mode & stat.S_ISVTX):
+                parent_status.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not parent_status.st_mode & stat.S_ISVTX):
             return f'is in "{parent}", where others can replace it'
     return None
 
