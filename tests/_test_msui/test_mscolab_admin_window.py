@@ -162,6 +162,31 @@ class Test_MscolabAdminWindow:
         QtTest.QTest.mouseClick(getattr(self.admin_window, button), QtCore.Qt.LeftButton)
         assert self._get_visible_users(table) == []
 
+    @pytest.mark.parametrize("next_is_selected", [True, False])
+    @pytest.mark.parametrize("name, users", [("addUsers", ["name1", "name2"]), ("modifyUsers", ["example", "viewer"])])
+    def test_double_click_changes_only_one_user(self, name, users, next_is_selected):
+        """
+        The first click of a double-click hides the user, so the second one is on the next user, which moves up
+        """
+        table = getattr(self.admin_window, f"{name}Table")
+        search = getattr(self.admin_window, f"{name}Search")
+        if next_is_selected:
+            self._select_users(table, users)
+            search.setText("other")
+        else:
+            QtTest.QTest.mouseClick(table.viewport(), QtCore.Qt.LeftButton, pos=self._get_position(table, users[0]))
+            search.setText(users[1])
+        assert self._get_visible_users(table) == users
+        # the order of the events of a real double-click: QTest.mouseDClick sends a different one
+        pos = self._get_position(table, users[0])
+        QtTest.QTest.mousePress(table.viewport(), QtCore.Qt.LeftButton, pos=pos)
+        QtTest.QTest.mouseRelease(table.viewport(), QtCore.Qt.LeftButton, pos=pos)
+        QtWidgets.QApplication.sendEvent(table.viewport(), QtGui.QMouseEvent(
+            QtCore.QEvent.MouseButtonDblClick, pos, QtCore.Qt.LeftButton, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier))
+        QtTest.QTest.mouseRelease(table.viewport(), QtCore.Qt.LeftButton, pos=pos)
+        assert self._get_visible_users(table) == users[1:]
+        assert self._get_selected_users(table) == (users[1:] if next_is_selected else [])
+
     def test_permission_filter_and_selected_users(self):
         table = self.admin_window.modifyUsersTable
         self._select_users(table, ["example", "viewer"])

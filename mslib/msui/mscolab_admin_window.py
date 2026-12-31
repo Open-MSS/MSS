@@ -202,6 +202,9 @@ class MSColabAdminWindow(QtWidgets.QMainWindow, ui.Ui_MscolabAdminWindow):
     def eventFilter(self, obj, event):
         if event.type() == QtCore.QEvent.MouseButtonRelease:
             self.refresh_filters()
+        elif event.type() == QtCore.QEvent.MouseButtonDblClick:
+            # The first click can hide the clicked user. The second one must not change the user that moved up.
+            return True
         return super().eventFilter(obj, event)
 
     def refresh_filters(self):
