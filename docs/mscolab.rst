@@ -262,9 +262,14 @@ Only restore from an existing, non-empty backup file. This replaces the current 
 
 Adjust the database and backup file paths in both examples if you use custom locations.
 
-For PostgreSQL, create a SQL dump with `pg_dump <https://www.postgresql.org/docs/current/app-pgdump.html>`_::
+PostgreSQL dumps contain email addresses and password hashes. Use a new filename so
+``umask 077`` restricts the dump to its owner. To back up the ``mscolab`` database,
+run `pg_dump <https://www.postgresql.org/docs/current/app-pgdump.html>`_::
 
-    pg_dump -d mscolab -f output.sql
+    (
+        umask 077
+        pg_dump -d mscolab -f output.sql
+    )
 
 Create an empty PostgreSQL database (named ``mscolab_restored`` in this example), then restore the same dump
 with `psql <https://www.postgresql.org/docs/current/app-psql.html>`_::
@@ -274,13 +279,17 @@ with `psql <https://www.postgresql.org/docs/current/app-psql.html>`_::
 Before restarting MSColab, update ``SQLALCHEMY_DATABASE_URI`` in ``mscolab_settings.py`` to point
 to ``mscolab_restored`` and verify that the matching files are in place.
 
-A scheduled database dump alone does not back up the operation files or uploads.
-Update any scheduled dumps to use the same database as MSColab. For example, after switching
-to ``mscolab_restored``, use that name with ``pg_dump -d`` in your cron script::
+The following cron script dumps the database while MSColab is running. It does not
+capture matching operation files and uploads. For a complete backup, follow the steps
+above with all writers stopped.
+
+Use the database name from ``SQLALCHEMY_DATABASE_URI`` in the script. If you switch
+to ``mscolab_restored``, change ``-d mscolab`` to ``-d mscolab_restored``::
 
     #!/bin/bash
+    umask 077
     timestamp=$(date +%Y%m%d_%H%M)
-    pg_dump -d mscolab_restored -f "/home/mscolab/dump/$timestamp.sql"
+    pg_dump -d mscolab -f "/home/mscolab/dump/$timestamp.sql"
 
 
 Database Migration from Version 8 or 9
