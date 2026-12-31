@@ -108,10 +108,15 @@ def test_handle_settings_init_creates_a_private_directory(tmp_path, capsys):
     old_umask = os.umask(0o002)
     try:
         settings_file = handle_settings_init(tmp_path / "mss")
+        # also the missing directories above it
+        nested_file = handle_settings_init(tmp_path / "new" / "mss")
     finally:
         os.umask(old_umask)
     assert settings_file is not None
     assert stat.S_IMODE((tmp_path / "mss").stat().st_mode) == 0o700
+    assert nested_file == tmp_path / "new" / "mss" / "mscolab_settings.py"
+    for directory in (tmp_path / "new", tmp_path / "new" / "mss"):
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
 
 
 @posix_only

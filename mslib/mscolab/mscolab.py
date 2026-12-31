@@ -285,7 +285,9 @@ def handle_settings_init(settings_dir):
     if contains_pathsep(settings_dir):
         return None
     try:
-        settings_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # with parents=True the mode would apply to the last directory only
+        for directory in reversed((settings_dir, *settings_dir.parents)):
+            directory.mkdir(mode=0o700, exist_ok=True)
         settings_dir = settings_dir.resolve(strict=True)
     except (OSError, RuntimeError) as error:
         # e.g. a file or a broken link in its place
