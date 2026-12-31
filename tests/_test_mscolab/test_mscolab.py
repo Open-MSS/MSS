@@ -40,7 +40,7 @@ from flask import current_app
 from mslib.mscolab.app import InsecureSecretError, MIN_ADMIN_TOKEN_LENGTH, MIN_SECRET_KEY_LENGTH, check_secret
 from mslib.mscolab.models import Operation, User, Permission
 from mslib.mscolab.mscolab import handle_db_reset, handle_db_seed, confirm_action, main, _is_database_file, \
-    handle_settings_init, pythonpath_command, create_sqlite_database_dir
+    handle_settings_init, pythonpath_command, create_sqlite_database_dir, writable_by_others
 from mslib.mscolab.seed import add_operation
 
 
@@ -127,7 +127,10 @@ def test_handle_settings_init_refuses_a_directory_of_others(tmp_path, capsys, no
     settings_dir.mkdir()
     settings_dir.chmod(mode)
     uid = os.geteuid() + 1 if not_owned else os.geteuid()
-    with mock.patch("mslib.mscolab.mscolab.os.geteuid", return_value=uid):
+    # a group that others are members of
+    team = types.SimpleNamespace(gr_name="team", gr_mem=["other"])
+    with mock.patch("mslib.mscolab.mscolab.os.geteuid", return_value=uid), \
+            mock.patch("grp.getgrgid", return_value=team):
         assert handle_settings_init(settings_dir) is None
     err = capsys.readouterr().err
     assert reason in err
@@ -150,6 +153,114 @@ def test_handle_settings_init_refuses_a_directory_others_can_replace(tmp_path, c
 
     shared.chmod(0o1777)
     assert handle_settings_init(shared / "mss") == shared / "mss" / "mscolab_settings.py"
+
+
+@posix_only
+@pytest.mark.parametrize("mode, gid, group, members, writable", [
+    (0o755, 1000, "alice", [], False),
+    (0o757, 1000, "alice", [], True),
+    # the private group of alice, umask 002
+    (0o775, 1000, "alice", [], False),
+    (0o775, 1000, "alice", ["alice"], False),
+    (0o775, 1000, "alice", ["bob"], True),
+    (0o775, 1000, "alice", ["alice", "bob"], True),
+    (0o775, 1000, "team", [], True),
+    (0o775, 2000, "alice", [], True),
+])
+def test_writable_by_others(mode, gid, group, members, writable):
+    user = types.SimpleNamespace(pw_name="alice", pw_gid=1000)
+    with mock.patch("pwd.getpwuid", return_value=user), \
+            mock.patch("grp.getgrgid", return_value=types.SimpleNamespace(gr_name=group, gr_mem=members)):
+        assert writable_by_others(types.SimpleNamespace(st_mode=stat.S_IFDIR | mode, st_gid=gid)) is writable
+
+
+@posix_only
+def test_handle_settings_init_private_group(tmp_path, capsys):
+    """
+    With umask 002 directories are writable by the private group of the user, which has no other members
+    """
+    settings_dir = tmp_path / "mss"
+    settings_dir.mkdir()
+    settings_dir.chmod(0o775)
+    with mock.patch("mslib.mscolab.mscolab.writable_by_others",
+                    side_effect=lambda status: bool(status.st_mode & stat.S_IWOTH)):
+        assert handle_settings_init(settings_dir) == settings_dir / "mscolab_settings.py"
+
+
+@posix_only
+def test_handle_settings_init_checks_the_target_of_a_link(tmp_path, capsys):
+    """
+    The directories above the target of a link count, not those above the link
+    """
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "mss").mkdir(mode=0o700)
+    shared.chmod(0o777)
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    (home / "mss").symlink_to(shared / "mss")
+    assert handle_settings_init(home / "mss") is None
+    assert f'is in "{shared}", where others can replace it' in capsys.readouterr().err
+    assert not (shared / "mss" / "mscolab_settings.py").exists()
+
+    # the same for an existing settings file that links into it
+    (home / "own").mkdir(mode=0o700)
+    (shared / "mscolab_settings.py").write_text("import os\n", encoding="utf-8")
+    (shared / "mscolab_settings.py").chmod(0o600)
+    (home / "own" / "mscolab_settings.py").symlink_to(shared / "mscolab_settings.py")
+    assert handle_settings_init(home / "own") is None
+    err = capsys.readouterr().err
+    assert f'exists already and is in "{shared}", where others can replace it' in err
+    assert "PYTHONPATH" not in err
+
+
+@posix_only
+def test_handle_settings_init_uses_the_target_of_a_link(tmp_path, capsys):
+    """
+    A link in a directory others can write to may be replaced later: the file is created in the private target,
+    which is also the directory to put in the python path
+    """
+    safe = tmp_path / "safe"
+    safe.mkdir(mode=0o700)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "config").symlink_to(safe)
+    shared.chmod(0o777)
+    assert handle_settings_init(shared / "config") == safe / "mscolab_settings.py"
+    out = capsys.readouterr().out
+    assert pythonpath_command(safe) in out
+    assert str(shared) not in out
+
+    # also for the file that exists now
+    assert handle_settings_init(shared / "config") is None
+    err = capsys.readouterr().err
+    assert pythonpath_command(safe) in err
+    assert str(shared) not in err
+
+
+@posix_only
+def test_handle_settings_init_loop_of_links(tmp_path, capsys):
+    settings_dir = tmp_path / "mss"
+    settings_dir.mkdir(mode=0o700)
+    (settings_dir / "mscolab_settings.py").symlink_to(settings_dir / "mscolab_settings.py")
+    assert handle_settings_init(settings_dir) is None
+    err = capsys.readouterr().err
+    assert "exists already and can't be checked" in err
+    assert "PYTHONPATH" not in err
+
+    (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    assert handle_settings_init(tmp_path / "loop") is None
+    assert "can't be used as directory" in capsys.readouterr().err
+
+
+@posix_only
+def test_handle_settings_init_refuses_a_link_to_the_path_separator(tmp_path, capsys):
+    target = tmp_path / f"a{os.pathsep}b"
+    target.mkdir(mode=0o700)
+    (tmp_path / "mss").symlink_to(target)
+    assert handle_settings_init(tmp_path / "mss") is None
+    assert "which separates the directories of the python path" in capsys.readouterr().err
+    assert not (target / "mscolab_settings.py").exists()
 
 
 @posix_only

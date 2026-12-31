@@ -234,28 +234,50 @@ def pythonpath_command(settings_dir, windows=None):
     return f"export PYTHONPATH={shlex.quote(str(settings_dir))}${{PYTHONPATH:+:$PYTHONPATH}}"
 
 
+def writable_by_others(status):
+    """
+    If others can write to the file or directory of status. Write access for the group counts only if the group is
+    not the private group of the user (umask 002 on e.g. Debian, Ubuntu or Fedora): the primary group of the user,
+    with the name of the user and no other members (/etc/group may list the user itself).
+    """
+    if status.st_mode & stat.S_IWOTH:
+        return True
+    if not status.st_mode & stat.S_IWGRP:
+        return False
+    import grp
+    import pwd
+    try:
+        user = pwd.getpwuid(os.geteuid())
+        group = grp.getgrgid(status.st_gid)
+    except KeyError:
+        return True
+    return not (status.st_gid == user.pw_gid and group.gr_name == user.pw_name
+                and set(group.gr_mem) <= {user.pw_name})
+
+
 def not_private_reason(path, parents=False):
     """
     Why others could change path, or None: if they own it or can write to it, they can also put a module into a
     directory of the python path, which then runs as the code of the user. With parents, the same for a directory
-    above it, where others could replace path, unless it has the sticky bit (/tmp) or belongs to root. Checked on
-    POSIX systems only.
+    above it, where others could replace path, unless it has the sticky bit (/tmp) or belongs to root. Links are
+    resolved first, the directories above the target count. Checked on POSIX systems only.
     """
     if os.name != "posix":
         return None
     try:
-        status = path.stat()
-        above = [(parent, parent.stat()) for parent in path.parents] if parents else []
-    except OSError as error:
-        # e.g. a link to a missing file
-        return f"can't be checked ({error.strerror})"
+        real_path = path.resolve(strict=True)
+        status = real_path.stat()
+        above = [(parent, parent.stat()) for parent in real_path.parents] if parents else []
+    except (OSError, RuntimeError) as error:
+        # e.g. a link to a missing file, or a loop of links (RuntimeError up to Python 3.12)
+        return f"can't be checked ({error.strerror if isinstance(error, OSError) else error})"
     if status.st_uid != os.geteuid():
         return "is not owned by you"
-    if status.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+    if writable_by_others(status):
         return "can be written by others"
     for parent, parent_status in above:
         if parent_status.st_uid not in (0, os.geteuid()) or (
-                parent_status.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not parent_status.st_mode & stat.S_ISVTX):
+                writable_by_others(parent_status) and not parent_status.st_mode & stat.S_ISVTX):
             return f'is in "{parent}", where others can replace it'
     return None
 
@@ -269,16 +291,32 @@ def handle_settings_init(settings_dir):
     An existing file is never overwritten. A new settings_dir gets mode 700. On POSIX systems a settings_dir or an
     existing file that others own or can write to is refused, its directory would be in the python path. Returns the
     path of the new file, or None if it exists already or settings_dir can't be in the python path.
+
+    Links in settings_dir are resolved: the real directory is checked, gets the file and is the one to put in the
+    python path, so replacing a link afterwards changes nothing.
     """
+    def contains_pathsep(path):
+        if os.pathsep in str(path):
+            print(f'mscolab: "{path}" contains "{os.pathsep}", which separates the directories of the python '
+                  f'path. Choose a directory without it.', file=sys.stderr)
+            return True
+        return False
+
     settings_dir = Path(settings_dir).expanduser().absolute()
-    if os.pathsep in str(settings_dir):
-        print(f'mscolab: "{settings_dir}" contains "{os.pathsep}", which separates the directories of the python '
-              f'path. Choose a directory without it.', file=sys.stderr)
+    if contains_pathsep(settings_dir):
+        return None
+    try:
+        settings_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        settings_dir = settings_dir.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        # e.g. a file or a broken link in its place
+        print(f'mscolab: "{settings_dir}" can\'t be used as directory: {error}', file=sys.stderr)
+        return None
+    if contains_pathsep(settings_dir):
         return None
     settings_file = settings_dir / "mscolab_settings.py"
     use_it = (f"To use it, add its directory to your python path, e.g.\n"
               f"    {pythonpath_command(settings_dir)}")
-    settings_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     reason = not_private_reason(settings_dir, parents=True)
     if reason is not None:
         print(f'mscolab: "{settings_dir}" {reason}, but every module in a directory of the python path can run as '
@@ -289,7 +327,7 @@ def handle_settings_init(settings_dir):
     try:
         fd = os.open(settings_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        reason = not_private_reason(settings_file)
+        reason = not_private_reason(settings_file, parents=True)
         if reason is not None:
             print(f'mscolab: "{settings_file}" exists already and {reason}: don\'t use it.', file=sys.stderr)
         else:
