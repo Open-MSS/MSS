@@ -93,6 +93,10 @@ class MSColabAdminWindow(QtWidgets.QMainWindow, ui.Ui_MscolabAdminWindow):
         self.addUsersSearch.textChanged.connect(lambda text: self.search_user_filter(text, self.addUsersTable))
         self.modifyUsersSearch.textChanged.connect(lambda text: self.search_user_filter(text, self.modifyUsersTable))
         self.modifyUsersPermissionFilter.currentTextChanged.connect(self.apply_permission_filter)
+        # Hide a user that doesn't match the filters when it is deselected
+        for table in (self.addUsersTable, self.modifyUsersTable):
+            table.itemSelectionChanged.connect(self.handle_selection_changed)
+            table.viewport().installEventFilter(self)
 
         # Setting handlers for connection manager
         self.conn.signal_operation_permissions_updated.connect(self.handle_permissions_updated)
@@ -188,6 +192,21 @@ class MSColabAdminWindow(QtWidgets.QMainWindow, ui.Ui_MscolabAdminWindow):
         self.modifyUsersTable.setFocus()
         text_filter = self.modifyUsersSearch.text()
         self.apply_filters(self.modifyUsersTable, text_filter, permission_filter)
+
+    def handle_selection_changed(self):
+        # Hiding a row while the mouse button is pressed moves the next user under the mouse, and the smallest
+        # movement of the mouse would then change the selection of that user: wait for the release in eventFilter
+        if QtWidgets.QApplication.mouseButtons() == QtCore.Qt.NoButton:
+            self.refresh_filters()
+
+    def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.MouseButtonRelease:
+            self.refresh_filters()
+        return super().eventFilter(obj, event)
+
+    def refresh_filters(self):
+        self.search_user_filter(self.addUsersSearch.text(), self.addUsersTable)
+        self.search_user_filter(self.modifyUsersSearch.text(), self.modifyUsersTable)
 
     def set_label_text(self):
         req = GetCreatorOfOperationRequest(op_id=self.op_id)
