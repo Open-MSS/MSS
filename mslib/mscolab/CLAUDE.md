@@ -42,7 +42,8 @@ Global map: ../../ARCHITECTURE.md
 - `conf.py` — `DefaultSettings`; overridden by a `mscolab_settings` module
 - `mscolab.py` — CLI (`mscolab start|db --seed|--reset|...|settings --init`); `settings --init` writes a
   `mscolab_settings.py` with random keys (mode 600 on POSIX, on Windows the permissions of its directory; never
-  overwrites; on POSIX refuses a directory or existing file others own or can write to); `seed.py` — demo data
+  overwrites; on POSIX refuses a directory or existing file others own or can write to, or could replace from a
+  directory above); `seed.py` — demo data
 - `cli_notify.py` — best-effort HTTP call from CLI actions in `seed.py` to the
   running server's `admin` blueprint, so connected clients get the same socket.io
   events a REST-triggered equivalent action would emit; no-ops if the server isn't

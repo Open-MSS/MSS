@@ -234,18 +234,29 @@ def pythonpath_command(settings_dir, windows=None):
     return f"export PYTHONPATH={shlex.quote(str(settings_dir))}${{PYTHONPATH:+:$PYTHONPATH}}"
 
 
-def not_private_reason(path):
+def not_private_reason(path, parents=False):
     """
     Why others could change path, or None: if they own it or can write to it, they can also put a module into a
-    directory of the python path, which then runs as the code of the user. Checked on POSIX systems only.
+    directory of the python path, which then runs as the code of the user. With parents, the same for a directory
+    above it, where others could replace path, unless it has the sticky bit (/tmp) or belongs to root. Checked on
+    POSIX systems only.
     """
     if os.name != "posix":
         return None
-    status = path.stat()
+    try:
+        status = path.stat()
+        above = [(parent, parent.stat()) for parent in path.parents] if parents else []
+    except OSError as error:
+        # e.g. a link to a missing file
+        return f"can't be checked ({error.strerror})"
     if status.st_uid != os.geteuid():
         return "is not owned by you"
     if status.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
         return "can be written by others"
+    for parent, parent_status in above:
+        if parent_status.st_uid not in (0, os.geteuid()) or (
+                parent_status.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not parent_status.st_mode & stat.S_ISVTX):
+            return f'is in "{parent}", where others can replace it'
     return None
 
 
@@ -268,7 +279,7 @@ def handle_settings_init(settings_dir):
     use_it = (f"To use it, add its directory to your python path, e.g.\n"
               f"    {pythonpath_command(settings_dir)}")
     settings_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    reason = not_private_reason(settings_dir)
+    reason = not_private_reason(settings_dir, parents=True)
     if reason is not None:
         print(f'mscolab: "{settings_dir}" {reason}, but every module in a directory of the python path can run as '
               f'your code. Choose a directory that you own and only you can write to (chmod go-w).', file=sys.stderr)

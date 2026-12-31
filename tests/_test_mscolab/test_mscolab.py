@@ -136,6 +136,39 @@ def test_handle_settings_init_refuses_a_directory_of_others(tmp_path, capsys, no
 
 
 @posix_only
+def test_handle_settings_init_refuses_a_directory_others_can_replace(tmp_path, capsys):
+    """
+    In a directory above that others can write to, they could rename the settings directory and put their own in
+    its place; the sticky bit (/tmp) prevents that
+    """
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o777)
+    assert handle_settings_init(shared / "mss") is None
+    assert f'is in "{shared}", where others can replace it' in capsys.readouterr().err
+    assert not (shared / "mss" / "mscolab_settings.py").exists()
+
+    shared.chmod(0o1777)
+    assert handle_settings_init(shared / "mss") == shared / "mss" / "mscolab_settings.py"
+
+
+@posix_only
+def test_handle_settings_init_existing_broken_link(tmp_path, capsys):
+    """
+    A link to a missing file is reported and kept, not offered for the python path
+    """
+    settings_dir = tmp_path / "mss"
+    settings_dir.mkdir(mode=0o700)
+    settings_file = settings_dir / "mscolab_settings.py"
+    settings_file.symlink_to(tmp_path / "missing.py")
+    assert handle_settings_init(settings_dir) is None
+    err = capsys.readouterr().err
+    assert "exists already and can't be checked" in err
+    assert "PYTHONPATH" not in err
+    assert settings_file.is_symlink() and not (tmp_path / "missing.py").exists()
+
+
+@posix_only
 def test_handle_settings_init_existing_file_of_others(tmp_path, capsys):
     """
     An existing file that others can write to isn't offered for the python path
