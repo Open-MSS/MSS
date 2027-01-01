@@ -80,7 +80,7 @@ def _is_waypoint(row):
     True if the row has the columns of a waypoint, i.e. it was split at the right delimiter
     """
     try:
-        int(row[0])  # the index, a wrong delimiter leaves other columns in it
+        float(row[0] or 0)  # the index, it may be empty; a wrong delimiter leaves other columns in it
         return len([float(value) for value in row[2:8]]) == 6 and len(row) > 8
     except (ValueError, IndexError):  # a blank line has no columns
         return False
@@ -94,11 +94,14 @@ def load_from_csv(filename):
     if len(lines) < 4:
         raise SyntaxError("CSV file requires at least 4 lines!")
     for delimiter in ";,\t":  # save_to_csv writes ";", a spreadsheet program may save the file with another one
-        rows = list(csv.reader(lines, encoding="utf-8", dialect="excel", delimiter=delimiter))[2:]  # name, header
-        if rows and _is_waypoint(rows[0]):
+        try:
+            rows = list(csv.reader(lines, encoding="utf-8", dialect="excel", delimiter=delimiter))[2:]  # name, header
+        except csv.Error:  # e.g. a quoted carriage return is not quoted for a wrong delimiter
+            continue
+        if rows and all(_is_waypoint(row) for row in rows):
             break
     else:
-        raise SyntaxError("CSV file has no waypoint in its third row!")
+        raise SyntaxError("CSV file has rows without the columns of a waypoint!")
     for row in rows:
         wp = ft.Waypoint()
         wp.location = _from_spreadsheet_text(row[1])
