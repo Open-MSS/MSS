@@ -180,12 +180,14 @@ def ensure_mscolab_config():
 
 
 def _remove_read_only(function, path, exc_info):
-    """onerror of shutil.rmtree: git makes its object files read-only, which Windows refuses to delete"""
-    if not os.access(path, os.W_OK):
-        os.chmod(path, stat.S_IWRITE)
-        function(path)
-    else:
+    """onerror of shutil.rmtree: git makes its object files read-only, which Windows refuses to delete
+
+    As mslib.mscolab.utils._clear_read_only: only on Windows, never through a symlink (chmod would change its target)
+    """
+    if os.name != "nt" or os.path.islink(path) or os.access(path, os.W_OK):
         raise exc_info[1]
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
 
 
 def reset_mscolab_config_dir():

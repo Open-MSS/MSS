@@ -495,6 +495,22 @@ class Test_Mscolab:
         all_operations = Operation.query.all()
         assert all_operations == []
 
+    def test_handle_db_reset_with_links(self, tmp_path):
+        """links are removed, never followed: a dangling one stopped the reset, the target of another lost its mode"""
+        outside = tmp_path / "outside"
+        outside.write_text("x")
+        outside.chmod(stat.S_IREAD)
+        operations = Path(current_app.config['OPERATIONS_DATA'])
+        try:
+            os.symlink(outside, operations / "link")
+            os.symlink(tmp_path / "gone", operations / "dangling")
+        except (OSError, NotImplementedError) as ex:
+            pytest.skip(f"can't create a symlink: {ex}")
+        handle_db_reset(verbose=False)
+        assert not os.path.lexists(operations / "link")
+        assert not os.path.lexists(operations / "dangling")
+        assert stat.S_IMODE(outside.stat().st_mode) == stat.S_IREAD
+
     def test_handle_db_reset_keeps_files_when_migration_fails(self):
         # the migrations run before the files are removed, so the database still matches its files
         handle_db_seed()
