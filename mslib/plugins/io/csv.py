@@ -82,7 +82,7 @@ def _is_waypoint(row):
     try:
         int(row[0])  # the index, a wrong delimiter leaves other columns in it
         return len([float(value) for value in row[2:8]]) == 6 and len(row) > 8
-    except ValueError:
+    except (ValueError, IndexError):  # a blank line has no columns
         return False
 
 

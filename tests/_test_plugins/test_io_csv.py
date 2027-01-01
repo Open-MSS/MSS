@@ -142,14 +142,14 @@ def test_load_from_csv_saved_by_spreadsheet(tmp_path, delimiter):
     assert [(wp.location, wp.comments) for wp in loaded] == [("Anchorage", "start"), ("Adak, AK", "last")]
 
 
+@pytest.mark.parametrize("labels", [["Index\nnumber", "Location"], ["Index", "Location\n\nname"]])
 @pytest.mark.parametrize("delimiter", [";", ",", "\t"])
-def test_load_from_csv_with_line_break_in_header(tmp_path, delimiter):
+def test_load_from_csv_with_line_break_in_header(tmp_path, delimiter, labels):
     filename = tmp_path / "header.csv"
-    labels = ["Location", "Lat", "Lon", "Flightlevel", "Pressure", "Leg", "Cum", "Comments"]
     with open(filename, "w", newline="") as f:
         std_csv.writer(f, delimiter=delimiter).writerows([
             ["header"],
-            ["Index\nnumber", *labels],
+            [*labels, "Lat", "Lon", "Flightlevel", "Pressure", "Leg", "Cum", "Comments"],
             ["0", "Anchorage", "61.168", "-149.960", "350.000", "238.416", "0.000", "0.000", "start"],
             ["1", "Adak, AK", "51.878", "-176.646", "350.000", "238.416", "0.000", "0.000", "last; stop"]])
     _, loaded = csv.load_from_csv(str(filename))
