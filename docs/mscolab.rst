@@ -230,7 +230,9 @@ if the operation path has been reused.
    ``~/mss/colabdata/filedata`` and ``~/mss/colabdata/uploads``, respectively.
 #. Preserve symbolic links to operation directories. If a link points outside the
    directories copied above, record its target path and back up the target repository,
-   including its ``.git`` directory, in the same backup set.
+   including its ``.git`` directory, in the same backup set. If the target is a linked
+   Git worktree, its ``.git`` file points into the main repository. Back up that repository
+   too, including its hidden ``.git`` directory.
 
 **Recovery** (SQLite or PostgreSQL):
 
@@ -239,7 +241,8 @@ if the operation path has been reused.
 #. Restore the database and both directories from the same backup set. Restore the files
    into empty locations at the configured paths, preserving ownership and permissions.
 #. Move any existing external targets aside and restore the saved repositories to their
-   original paths. Check that each link resolves to the restored repository.
+   original paths. For a linked worktree, restore the main repository to its original
+   path as well. Check that each link resolves and that you can read the operation's Git history.
 #. Restart MSColab only after verifying the database, tracks and uploads.
 
 For SQLite, use the `sqlite3 command-line shell <https://www.sqlite.org/cli.html>`_.
@@ -261,6 +264,12 @@ Only restore from an existing, non-empty backup file. This replaces the current 
     fi
 
 Adjust the database and backup file paths in both examples if you use custom locations.
+
+For PostgreSQL, ``pg_dump`` and ``psql`` do not read ``mscolab_settings.py``. Set
+``PGHOST``, ``PGPORT`` and ``PGUSER`` in the shell and in the cron job's environment
+to match the host, port and user in ``SQLALCHEMY_DATABASE_URI``. If a password is required,
+use the `password file <https://www.postgresql.org/docs/current/libpq-pgpass.html>`_
+of the account running the command.
 
 PostgreSQL dumps contain email addresses and password hashes. Use a new filename so
 ``umask 077`` restricts the dump to its owner. To back up the ``mscolab`` database,
