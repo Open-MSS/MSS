@@ -9,6 +9,8 @@ There are twelve such total automating scripts that are meant for explaining twe
 software and it's use.
 Listing them below as:
 
+* tutorial_autoplot.py for storing and reloading a setup of the Autoplot dockwidget of topview in a configuration file.
+
 * tutorial_hexagoncontrol.py for explaining hexagon control in table view.
 
 * tutorial_kml.py for explaining kml dockwidget in topview.
