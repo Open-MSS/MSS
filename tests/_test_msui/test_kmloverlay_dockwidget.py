@@ -36,6 +36,21 @@ sample_path = Path(__file__).parent.parent / "data"
 save_kml = ROOT_DIR / "merged_file123.kml"
 
 
+def _kml(start, name, end, encoding="UTF-8"):
+    """the bytes of a KML file with one placemark between <start> and <end>"""
+    return (f'<?xml version="1.0" encoding="{encoding}"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">{start}'
+            f'<Placemark><name>{name}</name><Point><coordinates>1,2</coordinates></Point></Placemark>'
+            f'{end}</kml>').encode(encoding)
+
+
+def _placemark_names(kmlfile):
+    """the names of the placemarks the KMLPatch of <kmlfile> draws"""
+    view_map = mock.Mock(side_effect=lambda x, y: (x, y), projection="stere")
+    view_map.plot = mock.Mock(return_value=[mock.Mock()])
+    kd.KMLPatch(view_map, kd.KML.parse(kmlfile, strict=False))
+    return [call.args[0] for call in view_map.ax.annotate.call_args_list]
+
+
 # ToDo refactoring, extract helper methods into functions
 # ToDo review needed helper functions
 class Test_KmlOverlayDockWidget:
@@ -145,6 +160,30 @@ class Test_KmlOverlayDockWidget:
         QtTest.QTest.mouseClick(self.window.pushButton_merge, QtCore.Qt.LeftButton)
         assert mocksave.call_count == 1
         assert save_kml.exists()
+
+    @pytest.mark.parametrize("first, second", [
+        # the bytes of Í and 東 do not exist in cp1252, the encoding of many Windows systems
+        (_kml("<Document>", "Ísafjörður", "</Document>"), _kml("<Document>", "東京", "</Document>")),
+        (_kml("<Document>", "S&#252;d", "</Document>"), _kml("<Document>", "&#26481;", "</Document>")),
+        (_kml("<Document>", "Süd", "</Document>", "ISO-8859-1"), _kml("<Document>", "Süd", "</Document>", "UTF-16")),
+        (_kml("", "no document", ""), _kml("<Document>", "b", "</Document>")),
+        (_kml("<!-- comment --><Document>", "a", "</Document>"), _kml("<Document>", "b", "</Document>")),
+        (_kml("<Document>", "a", "</Document>"), _kml("<!-- comment --><Document>", "b", "</Document>")),
+    ], ids=["utf-8", "character-references", "other-encodings", "placemark", "comment-first", "comment-second"])
+    def test_merge_file_keeps_all_placemarks(self, tmp_path, first, second):
+        """
+        Test that the merged file can be read and has the placemarks of both files
+        """
+        sources = [tmp_path / "first.kml", tmp_path / "second.kml"]
+        for source, content in zip(sources, (first, second)):
+            source.write_bytes(content)
+        self.window.select_file([str(source) for source in sources])
+        merged = tmp_path / "merged.kml"
+        with mock.patch("mslib.msui.kmloverlay_dockwidget.get_save_filename", return_value=str(merged)):
+            self.window.merge_file()
+        expected = _placemark_names(sources[0]) + _placemark_names(sources[1])
+        assert len(expected) == 2
+        assert _placemark_names(merged) == expected
 
     def test_customize_kml(self):
         """
