@@ -136,10 +136,11 @@ def flight_track(lat="50", lon="6", flightlevel="300", comments="<Comments></Com
     None,
     "<a>" * 5000 + "</a>" * 5000,
     flight_track().replace("utf-8", "bogus").encode("ascii"),
+    flight_track(comments="<Comments><b/></Comments>"),
 ] + [flight_track(**{attribute: value}) for attribute in ("lat", "lon", "flightlevel")
      for value in ("nan", "inf", "-inf", "1e400")],
     ids=["not-a-flight-track", "no-comments", "entity", "lone-surrogate", "none", "deeply-nested",
-         "unknown-encoding"] + [
+         "unknown-encoding", "comments-element"] + [
         f"{attribute}-{value}" for attribute in ("lat", "lon", "flightlevel")
         for value in ("nan", "inf", "-inf", "1e400")])
 def test_verify_rejects_without_raising(xml_content):
@@ -148,6 +149,16 @@ def test_verify_rejects_without_raising(xml_content):
     MSColab server stored nan, and raised on the others (#3336)
     """
     assert verify_waypoint_data(xml_content) is False
+
+
+@pytest.mark.parametrize("comments", [
+    "<Comments>text</Comments>",
+    "<Comments><![CDATA[<b>text</b>]]></Comments>",
+    "<Comments>text<b/></Comments>",
+])
+def test_verify_accepts_comments_which_start_with_text(comments):
+    """msui reads the text the comments start with, an element there is rejected"""
+    assert verify_waypoint_data(flight_track(comments=comments)) is True
 
 
 def test_verify_sets_no_range_limits():

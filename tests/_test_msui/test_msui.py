@@ -208,6 +208,310 @@ def test_open_ftml_that_is_no_flight_track(qtbot, tmp_path):
         window.close()
 
 
+AUTOPLOT_VIEWS = [("actionTopView", "topview"), ("actionSideView", "sideview"), ("actionLinearView", "linearview")]
+
+
+class Test_FlightTracksOfAutoplot:
+    """
+    The flight tracks of an autoplot configuration are opened in the MSUI, and selecting a row of the
+    autoplot flights activates the flight track of its file, also when it isn't open yet (#3215).
+    """
+    sample_ftml = os.path.join(os.path.dirname(__file__), "..", "data", "example.ftml")
+
+    @pytest.fixture(autouse=True)
+    def setup(self, qtbot, tmp_path):
+        self.qtbot = qtbot
+        self.tmp_path = tmp_path
+        self.ftml = tmp_path / "example.ftml"
+        self.ftml.write_bytes(Path(self.sample_ftml).read_bytes())
+        (tmp_path / "sub").mkdir()
+        self.other = tmp_path / "sub" / "other.ftml"
+        self.other.write_bytes(Path(self.sample_ftml).read_bytes())
+        self.window = msui_mw.MSUIMainWindow()
+        self.window.create_new_flight_track()
+        self.window.show()
+        self.unsaved = self.window.active_flight_track
+        self.view = None
+        yield
+        if self.view is not None:
+            view = self.view
+            view.handle_force_close()
+            qtbot.wait_until(lambda: sip.isdeleted(view))
+        with mock.patch("PyQt5.QtWidgets.QMessageBox.warning", return_value=QtWidgets.QMessageBox.Yes):
+            self.window.close()
+
+    def files(self):
+        return [self.window.listFlightTracks.item(i).flighttrack_model.get_filename()
+                for i in range(self.window.listFlightTracks.count())]
+
+    def open_autoplot(self, action, module):
+        """The autoplot dockwidget of a new view of <module>, opened by <action>."""
+        autoplot = importlib.import_module(f"mslib.msui.{module}").AUTOPLOT
+        getattr(self.window, action).trigger()
+        self.view = self.window.listViews.item(0).window
+        self.view.cbTools.setCurrentIndex(autoplot + 1)
+        return self.view.docks[autoplot].widget()
+
+    def load_configuration(self, dock, flights):
+        config = self.tmp_path / "mssautoplot.json"
+        secs = [["http://localhost/", "layer", "", "600.0"]]
+        config.write_text(json.dumps({"automated_plotting_flights": flights, "automated_plotting_hsecs": secs,
+                                      "automated_plotting_vsecs": secs, "automated_plotting_lsecs": secs}))
+        with mock.patch("mslib.msui.autoplot_dockwidget.QFileDialog.getOpenFileName",
+                        return_value=(str(config), "")):
+            dock.configure_from_path(self.view, self.window.config_for_gui)
+
+    def test_open_or_activate_by_file(self):
+        item = self.window.open_or_activate_flight_track(self.ftml)
+        assert self.window.active_flight_track is item.flighttrack_model
+        assert item.flighttrack_model.get_filename() == str(self.ftml)
+        self.window.activate_flight_track(self.window.listFlightTracks.item(0))
+        # another spelling of the same file: the open flight track
+        same = self.window.open_or_activate_flight_track(self.tmp_path / "sub" / ".." / "example.ftml")
+        assert same is item
+        assert self.window.active_flight_track is item.flighttrack_model
+        self.window.activate_flight_track(self.window.listFlightTracks.item(0))
+        assert self.window.open_or_activate_flight_track(self.other, activate=False) is not None
+        assert self.window.active_flight_track is self.unsaved
+        assert self.files() == [None, str(self.ftml), str(self.other)]
+
+    def test_missing_file(self):
+        with mock.patch("PyQt5.QtWidgets.QMessageBox.critical") as critical:
+            assert self.window.open_or_activate_flight_track(self.tmp_path / "missing.ftml") is None
+        critical.assert_called_once()
+        assert self.files() == [None]
+        assert self.window.active_flight_track is self.unsaved
+
+    def test_file_which_is_not_text_between_two_flight_tracks(self):
+        """A file which can't be decoded gives one message, the other flight tracks are opened."""
+        binary = self.tmp_path / "binary.ftml"
+        binary.write_bytes(b"<\xff\xfe>")
+        with mock.patch("PyQt5.QtWidgets.QMessageBox.critical") as critical:
+            self.window.open_flight_tracks([str(self.ftml), str(binary), str(self.other)])
+        critical.assert_called_once()
+        assert self.files() == [None, str(self.ftml), str(self.other)]
+        assert self.window.active_flight_track is self.unsaved
+
+    def test_flight_level_out_of_range_between_two_flight_tracks(self):
+        """A flight level of 100 km and above gives one message, the other flight tracks are opened."""
+        high = self.tmp_path / "high.ftml"
+        high.write_text(self.ftml.read_text().replace('flightlevel="350"', 'flightlevel="4000"', 1))
+        assert 'flightlevel="4000"' in high.read_text()
+        with mock.patch("PyQt5.QtWidgets.QMessageBox.critical") as critical:
+            self.window.open_flight_tracks([str(self.ftml), str(high), str(self.other)])
+        critical.assert_called_once()
+        assert self.files() == [None, str(self.ftml), str(self.other)]
+        assert self.window.active_flight_track is self.unsaved
+
+    def test_comments_which_are_no_text_between_two_flight_tracks(self):
+        """Comments msui can't read, an element instead of text, give one message, the others are opened."""
+        element = self.tmp_path / "element.ftml"
+        element.write_text(self.ftml.read_text().replace("<Comments>", "<Comments><b/>", 1))
+        assert "<Comments><b/>" in element.read_text()
+        with mock.patch("PyQt5.QtWidgets.QMessageBox.critical") as critical:
+            self.window.open_flight_tracks([str(self.ftml), str(element), str(self.other)])
+        critical.assert_called_once()
+        assert self.files() == [None, str(self.ftml), str(self.other)]
+        assert self.window.active_flight_track is self.unsaved
+
+    def test_row_of_a_file(self):
+        self.window.update_treewidget_op_fl("flight", str(self.ftml))
+        assert self.files() == [None, str(self.ftml)]
+        opened = self.window.active_flight_track
+        assert opened.get_filename() == str(self.ftml)
+        self.window.activate_flight_track(self.window.listFlightTracks.item(0))
+        self.window.update_treewidget_op_fl("flight", str(self.ftml))
+        assert self.window.active_flight_track is opened
+        assert self.files() == [None, str(self.ftml)]
+
+    def test_row_of_a_flight_track_which_was_never_saved(self, monkeypatch):
+        """Its row names "<name>.ftml" without a directory: found by its name, no file is opened."""
+        self.window.open_or_activate_flight_track(self.ftml)
+        # a file of that name in the current directory is not opened
+        monkeypatch.chdir(self.tmp_path)
+        self.window.update_treewidget_op_fl("flight", "example.ftml")
+        assert self.files() == [None, str(self.ftml)]
+        self.window.update_treewidget_op_fl("flight", f"{self.unsaved.name}.ftml")
+        assert self.window.active_flight_track is self.unsaved
+        assert self.files() == [None, str(self.ftml)]
+
+    @pytest.mark.parametrize("action, module", AUTOPLOT_VIEWS)
+    def test_configuration_opens_its_flight_tracks(self, action, module):
+        (self.tmp_path / "broken.ftml").write_text("<a/>")
+        flights = [["flight1", "07 Europe (cyl)", "", "example.ftml", "", ""],
+                   ["example", "00 global (cyl)", "", "example.ftml", "", ""],
+                   ["other", "00 global (cyl)", "", "sub/other.ftml", "", ""],
+                   ["missing", "00 global (cyl)", "", "missing.ftml", "", ""],
+                   ["broken", "00 global (cyl)", "", "broken.ftml", "", ""],
+                   ["", "", "", "", "", ""]]
+        dock = self.open_autoplot(action, module)
+        with mock.patch("PyQt5.QtWidgets.QMessageBox.critical") as critical:
+            self.load_configuration(dock, flights)
+        assert self.files() == [None, str(self.ftml), str(self.other)]
+        # broken.ftml
+        critical.assert_called_once()
+        assert self.window.active_flight_track is self.unsaved
+        # loaded again: nothing is opened twice
+        with mock.patch("PyQt5.QtWidgets.QMessageBox.critical"):
+            self.load_configuration(dock, flights)
+        assert self.files() == [None, str(self.ftml), str(self.other)]
+
+    @pytest.mark.parametrize("action, module", AUTOPLOT_VIEWS)
+    def test_row_activates_the_flight_track_of_its_file(self, action, module):
+        """The name of a row isn't the name of its flight track, the file decides."""
+        dock = self.open_autoplot(action, module)
+        self.load_configuration(dock, [["flight1", "07 Europe (cyl)", "", "example.ftml", "", ""],
+                                       ["other", "00 global (cyl)", "", "sub/other.ftml", "", ""]])
+        dock.autoplotTreeWidget.setCurrentItem(dock.autoplotTreeWidget.topLevelItem(0))
+        assert self.window.active_flight_track.get_filename() == str(self.ftml)
+        dock.autoplotTreeWidget.setCurrentItem(dock.autoplotTreeWidget.topLevelItem(1))
+        assert self.window.active_flight_track.get_filename() == str(self.other)
+        assert self.files() == [None, str(self.ftml), str(self.other)]
+
+    def test_row_activates_a_flight_track_which_was_closed(self):
+        dock = self.open_autoplot("actionTopView", "topview")
+        self.load_configuration(dock, [["flight1", "07 Europe (cyl)", "", "example.ftml", "", ""]])
+        self.window.listFlightTracks.takeItem(1)
+        assert self.files() == [None]
+        dock.autoplotTreeWidget.setCurrentItem(dock.autoplotTreeWidget.topLevelItem(0))
+        assert self.window.active_flight_track.get_filename() == str(self.ftml)
+
+    def new_flight_track(self, name):
+        """A new flight track, never saved, named <name>."""
+        self.window.create_new_flight_track()
+        item = self.window.listFlightTracks.item(self.window.listFlightTracks.count() - 1)
+        item.flighttrack_model.name = name
+        item.setText(name)
+        return item.flighttrack_model
+
+    def test_row_names_a_flight_track_whose_name_ends_with_ftml(self):
+        """
+        A flight track can be named "example.ftml", e.g. imported from "example.ftml.csv": its name
+        matches first, "example.ftml" stands for the flight track "example" only when no flight track
+        has that name.
+        """
+        literal = self.new_flight_track("example.ftml")
+        plain = self.new_flight_track("example")
+        self.window.update_treewidget_op_fl("flight", "example.ftml")
+        assert self.window.active_flight_track is literal
+        self.window.update_treewidget_op_fl("flight", "example")
+        assert self.window.active_flight_track is plain
+        # the row of the flight track "example.ftml" which the dockwidget adds
+        self.window.update_treewidget_op_fl("flight", "example.ftml.ftml")
+        assert self.window.active_flight_track is literal
+        self.window.listFlightTracks.takeItem(1)
+        self.window.update_treewidget_op_fl("flight", "example.ftml")
+        assert self.window.active_flight_track is plain
+        assert self.files() == [None, None]
+
+    def test_row_of_a_flight_track_which_was_never_saved_after_saving_and_loading(self):
+        """
+        Loading the configuration resolves "<name>.ftml" of a flight track which was never saved
+        against the directory of the configuration, no file is there: the row still finds it by its name.
+        """
+        dock = self.open_autoplot("actionTopView", "topview")
+        self.load_configuration(dock, [])
+        self.unsaved.name = "renamed"
+        self.window.listFlightTracks.item(0).setText("renamed")
+        dock.addToAutoplotButton.click()
+        saved = self.tmp_path / "saved.json"
+        with mock.patch("mslib.msui.autoplot_dockwidget.get_save_filename", return_value=str(saved)), \
+                mock.patch("mslib.msui.autoplot_dockwidget.QMessageBox.information"):
+            dock.update_config_file(self.window.config_for_gui)
+        assert json.loads(saved.read_text())["automated_plotting_flights"][0][3] == "renamed.ftml"
+        with mock.patch("mslib.msui.autoplot_dockwidget.QFileDialog.getOpenFileName",
+                        return_value=(str(saved), "")):
+            dock.configure_from_path(self.view, self.window.config_for_gui)
+        assert self.window.config_for_gui["automated_plotting_flights"][0][3] == str(self.tmp_path / "renamed.ftml")
+        self.window.open_or_activate_flight_track(self.ftml)
+        with mock.patch("PyQt5.QtWidgets.QMessageBox.critical") as critical:
+            dock.autoplotTreeWidget.setCurrentItem(dock.autoplotTreeWidget.topLevelItem(0))
+        critical.assert_not_called()
+        assert self.window.active_flight_track is self.unsaved
+        assert self.files() == [None, str(self.ftml)]
+
+    def test_removing_a_row_changes_no_flight_track(self):
+        """
+        Removing a row selects another one for a moment: that one neither activates its flight
+        track nor opens its file.
+        """
+        dock = self.open_autoplot("actionTopView", "topview")
+        self.load_configuration(dock, [["flight1", "07 Europe (cyl)", "", "example.ftml", "", ""],
+                                       ["other", "00 global (cyl)", "", "sub/other.ftml", "", ""]])
+        dock.autoplotTreeWidget.setCurrentItem(dock.autoplotTreeWidget.topLevelItem(0))
+        assert self.window.active_flight_track.get_filename() == str(self.ftml)
+        self.window.activate_flight_track(self.window.listFlightTracks.item(0))
+        # other.ftml is closed
+        self.window.listFlightTracks.takeItem(2)
+        assert self.files() == [None, str(self.ftml)]
+        dock.RemoveFromAutoplotButton.click()
+        assert self.window.active_flight_track is self.unsaved
+        assert self.files() == [None, str(self.ftml)]
+        assert [row[0] for row in self.window.config_for_gui["automated_plotting_flights"]] == ["other"]
+        assert dock.autoplotTreeWidget.topLevelItemCount() == 1
+        assert not dock.autoplotTreeWidget.selectedItems()
+        assert not dock.UploadAutoplotButton.isVisible()
+
+    def click_row(self, dock, index):
+        tree = dock.autoplotTreeWidget
+        rect = tree.visualItemRect(tree.topLevelItem(index))
+        # the row is wider than the viewport, its center can be outside
+        pos = QtCore.QPoint(rect.left() + 5, rect.center().y())
+        self.qtbot.mouseClick(tree.viewport(), QtCore.Qt.LeftButton, pos=pos)
+
+    def test_click_on_the_selected_row_opens_its_closed_flight_track(self):
+        """
+        The row stays selected while its flight track is closed: clicking it again opens and activates
+        it, without a change of the selection. A click on a row activates its flight track once.
+        """
+        dock = self.open_autoplot("actionTopView", "topview")
+        self.load_configuration(dock, [["flight1", "07 Europe (cyl)", "", "example.ftml", "", ""]])
+        with mock.patch.object(self.window, "activate_flight_track",
+                               wraps=self.window.activate_flight_track) as activate:
+            self.click_row(dock, 0)
+        activate.assert_called_once()
+        assert self.window.active_flight_track.get_filename() == str(self.ftml)
+        # the active flight track can't be closed
+        self.window.activate_flight_track(self.window.listFlightTracks.item(0))
+        self.window.listFlightTracks.takeItem(1)
+        assert self.files() == [None]
+        assert dock.autoplotTreeWidget.selectedItems() == [dock.autoplotTreeWidget.topLevelItem(0)]
+        self.click_row(dock, 0)
+        assert self.window.active_flight_track.get_filename() == str(self.ftml)
+        assert self.files() == [None, str(self.ftml)]
+
+    def test_incomplete_rows(self):
+        """A row without a file changes no flight track, one with a name only finds it by its name."""
+        dock = self.open_autoplot("actionTopView", "topview")
+        self.window.open_or_activate_flight_track(self.ftml, activate=False)
+        self.load_configuration(dock, [[], ["example"]])
+        dock.autoplotTreeWidget.setCurrentItem(dock.autoplotTreeWidget.topLevelItem(0))
+        assert self.window.active_flight_track is self.unsaved
+        dock.autoplotTreeWidget.setCurrentItem(dock.autoplotTreeWidget.topLevelItem(1))
+        assert self.window.active_flight_track.get_filename() == str(self.ftml)
+        assert self.files() == [None, str(self.ftml)]
+
+    def test_add_a_row(self):
+        """A new row is selected when it is added, its entry is in the configuration already."""
+        dock = self.open_autoplot("actionTopView", "topview")
+        self.load_configuration(dock, [])
+        # a new flight track is added without a flight track
+        dock.addToAutoplotButton.click()
+        # one which was never saved, but renamed, with its name
+        self.unsaved.name = "renamed"
+        self.window.listFlightTracks.item(0).setText("renamed")
+        dock.addToAutoplotButton.click()
+        self.window.open_or_activate_flight_track(self.ftml)
+        dock.addToAutoplotButton.click()
+        flights = self.window.config_for_gui["automated_plotting_flights"]
+        assert [row[3] for row in flights] == ["", "renamed.ftml", str(self.ftml)]
+        assert self.window.active_flight_track.get_filename() == str(self.ftml)
+        assert self.files() == [None, str(self.ftml)]
+        # its row activates it by its name
+        dock.autoplotTreeWidget.setCurrentItem(dock.autoplotTreeWidget.topLevelItem(1))
+        assert self.window.active_flight_track is self.unsaved
+
+
 class Test_MSS_TutorialMode:
     @pytest.fixture(autouse=True)
     def setup(self, qtbot, qapp):
