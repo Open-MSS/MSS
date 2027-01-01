@@ -38,6 +38,10 @@ function cleanup {
   echo "Deleted temp working directory $WORK_DIR"
 }
 
+HIGHLIGHT_PID=
+TUTORIAL_PID=
+MSCOLAB_PID=
+
 # register the cleanup function to be called on the EXIT signal
 trap cleanup EXIT
 
