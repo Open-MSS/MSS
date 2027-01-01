@@ -45,6 +45,7 @@ Get familiar by some videos about the Mission Support System (MSS).
    tutorials/tutorial_waypoints
    tutorials/tutorial_wms
    tutorials/tutorial_kml
+   tutorials/tutorial_autoplot
    tutorials/tutorial_remotesensing
    tutorials/tutorial_satellitetrack
    tutorials/tutorial_hexagoncontrol
