@@ -25,6 +25,7 @@
     limitations under the License.
 """
 import importlib.util
+import os
 import pathlib
 import re
 
@@ -40,7 +41,9 @@ MSWMS_SAMPLES = pathlib.Path(__file__).parent.parent.parent / "docs" / "samples"
 
 def _load_sample(path, tmp_path, name):
     """Loads a sample as module, with its data paths pointing to the demodata of the tests."""
-    text = re.sub(r'r?"/path/to/data/mss[^"]*"', repr(str(MSWMS_DATA_DIR)), path.read_text(encoding="utf-8"))
+    # a function as replacement: re.sub would read the backslashes of a Windows path as escapes
+    text = re.sub(r'r?"/path/to/data/mss[^"]*"', lambda match: repr(str(MSWMS_DATA_DIR)),
+                  path.read_text(encoding="utf-8"))
     module_path = tmp_path / f"{name}.py"
     module_path.write_text(text, encoding="utf-8")
     spec = importlib.util.spec_from_file_location(name, module_path)
@@ -90,4 +93,10 @@ def test_demodata_sample_is_the_seed_config(tmp_path):
     DataFiles(mswms_data_dir="/path/to/data/mss/testdata",
               mswms_server_config_dir=tmp_path).create_server_config(detailed_information=True)
     seed_config = (tmp_path / "mswms_settings.py").read_text(encoding="utf-8")
-    assert seed_config == (MSWMS_SAMPLES / "mswms_settings.py.demodata").read_text(encoding="utf-8")
+    sample = (MSWMS_SAMPLES / "mswms_settings.py.demodata").read_text(encoding="utf-8")
+    # the seed writes the paths in the notation of the platform, the gallery path absolute (on Windows with the drive)
+    sample = sample.replace('_gallerypath = r"/path/to/data/mss/gallery"',
+                            f'_gallerypath = r"{os.path.abspath("/path/to/data/mss/gallery")}"')
+    sample = sample.replace('_datapath = r"/path/to/data/mss/testdata"',
+                            f'_datapath = r"{pathlib.Path("/path/to/data/mss/testdata")}"')
+    assert seed_config == sample

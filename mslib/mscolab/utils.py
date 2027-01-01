@@ -28,6 +28,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 from pathlib import Path
 
 # Operation names become directory names below OPERATIONS_DATA. The msui client
@@ -103,9 +104,22 @@ def get_operation_dir(data_dir, path):
     return operation_dir
 
 
+def _clear_read_only(function, path, exc_info):
+    """onerror of shutil.rmtree: git makes its object files read-only, which Windows refuses to delete"""
+    if os.access(path, os.W_OK):
+        raise exc_info[1]
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
+
+
+def remove_tree(directory):
+    """shutil.rmtree, also for the read-only files of the git repositories of operations on Windows"""
+    shutil.rmtree(directory, onerror=_clear_read_only)
+
+
 def _remove_tree(directory, what, path):
     try:
-        shutil.rmtree(directory())
+        remove_tree(directory())
     except FileNotFoundError:
         pass
     except (ValueError, OSError) as ex:

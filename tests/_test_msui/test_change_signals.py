@@ -121,7 +121,8 @@ class Test_ChangeSignalsOfViews:
         # a flight track keeps at least two waypoints, also after removing one
         self.model.insertRows(1, waypoints=[ft.Waypoint(50., 10., 200.)])
         self.table = views["Table View"].tableWayPoints
-        views["Table View"].resize(3000, 400)
+        # wide enough for every column, also with the wider fonts of Windows
+        views["Table View"].resize(4000, 400)
         self.top, self.side, self.linear = [
             views[name].mpl.canvas for name in ("Top View", "Side View", "Linear View")]
         qtbot.wait(100)
@@ -339,7 +340,7 @@ class Test_SeveralViewsOfOneFlightTrack:
         for table in self.views["table"]:
             table.cbTools.currentIndexChanged.emit(1)
             table.cbTools.currentIndexChanged.emit(2)
-            table.resize(3000, 1200)
+            table.resize(4000, 1200)
         self.window.activate_flight_track(self.window.listFlightTracks.item(0))
         assert self.window.active_flight_track is self.model
         self.model.insertRows(1, waypoints=[ft.Waypoint(50., 10., 200.)])

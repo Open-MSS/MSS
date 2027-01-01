@@ -170,7 +170,7 @@ def _create_operation_files(operation_name):
     main_ftml = operation_path / "main.ftml"
     if main_ftml.exists() and (operation_path / ".git").exists():
         return
-    main_ftml.write_text(XML_CONTENT_INIT, encoding='utf-8')
+    main_ftml.write_text(XML_CONTENT_INIT, encoding='utf-8', newline='')
     with git.Repo.init(str(operation_path)) as repo:
         repo.git.clear_cache()
         repo.index.add(['main.ftml'])
@@ -388,7 +388,7 @@ def seed_data():
         operation_dir = Path(current_app.config['OPERATIONS_DATA']) / file_path
         operation_dir.mkdir(parents=True, exist_ok=True)
         operation_file = operation_dir / 'main.ftml'
-        operation_file.write_text(XML_CONTENT_INIT)
+        operation_file.write_text(XML_CONTENT_INIT, encoding='utf-8', newline='')
 
         # initiate git in the same directory where the file is created
         git_dir = Path(current_app.config['OPERATIONS_DATA']) / file_path
@@ -396,10 +396,11 @@ def seed_data():
 
         # Create the main.ftml file in the git directory as well
         git_file = git_dir / 'main.ftml'
-        git_file.write_text(XML_CONTENT_INIT)
+        git_file.write_text(XML_CONTENT_INIT, encoding='utf-8', newline='')
 
-        # Initialize git repository
-        r = git.Repo.init(str(git_dir))
-        r.git.clear_cache()
-        r.index.add(['main.ftml'])
-        r.index.commit("initial commit")
+        # Initialize git repository; closing it ends the git processes, which keep the directory in use
+        # on Windows: it couldn't be removed or renamed
+        with git.Repo.init(str(git_dir)) as r:
+            r.git.clear_cache()
+            r.index.add(['main.ftml'])
+            r.index.commit("initial commit")

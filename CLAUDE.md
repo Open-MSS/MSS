@@ -70,7 +70,7 @@ Tests mirror the package structure under `tests/` with subdirectories `_test_api
 - bandit: `pixi run -e dev lint-security` must report nothing, as the CI job `bandit` in `lint.yml` checks (single files: `pixi run -e dev bandit -c pyproject.toml <files>`). Fix a real finding. Mark a false positive on the reported line as `# nosec BXXX  # reason`: its test id, then the reason after a second `#` (bandit reads words right after the id as more test ids), never a bare `# nosec`. A hash that isn't used for security gets `usedforsecurity=False`. A marker on a value inside a literal over several lines (a dict or list) makes bandit warn for every other value of the literal, and a marker on an f-string for every other part of it; take the flagged value out into a single-line statement, and build SQL with `"...".format(...)` on a single string instead of an f-string. B101 (`assert`) is skipped until the decision for the upcoming release.
 - Keyring is mocked via `TestKeyring` in `tests/msui_fixtures.py` — no real keyring needed.
 - The client suites clean the msui config after every test via the `reset_config` autouse fixture.
-- MSColab tests fork a real Flask-SocketIO server (multiprocessing fork, random port); the fork happens only in sessions that contain tests needing it.
+- MSColab tests fork a real Flask-SocketIO server (multiprocessing fork, random port); the fork happens only in sessions that contain tests needing it. Without fork (Windows) the servers run in a thread of the test process (`_running_server_in_thread` in `tests/fixtures.py`).
 
 ## Conventions
 

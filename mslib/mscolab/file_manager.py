@@ -143,7 +143,7 @@ class FileManager:
             operation_dir.mkdir(parents=True, exist_ok=True)
 
             operation_file_path = operation_dir / 'main.ftml'
-            operation_file_path.write_text(content, encoding='utf-8')
+            operation_file_path.write_text(content, encoding='utf-8', newline='')
 
             # Initialize git repository
             with git.Repo.init(operation_dir) as gr:
@@ -477,7 +477,9 @@ class FileManager:
             if new_path.exists():
                 return False
 
-            new_path.mkdir(parents=True, exist_ok=True)
+            # only the parent: Windows can't rename a directory onto an existing one, shutil.move would
+            # then move the operation into it
+            new_path.parent.mkdir(parents=True, exist_ok=True)
 
             try:
                 old_path.rename(new_path)
@@ -589,7 +591,7 @@ class FileManager:
             content_lines = content.splitlines()
             diff = difflib.unified_diff(old_data_lines, content_lines, lineterm='')
             diff_content = '\n'.join(list(diff))
-            operation_file_path.write_text(content, encoding='utf-8')
+            operation_file_path.write_text(content, encoding='utf-8', newline='')
 
             # commit changes if comment is not None
             if diff_content != "":
@@ -621,7 +623,7 @@ class FileManager:
         op_lock = self._get_operation_lock(op_id)
         with op_lock:
             operation_path = Path(self.data_dir) / operation.path / 'main.ftml'
-            with operation_path.open() as data:
+            with operation_path.open(encoding='utf-8', newline='') as data:
                 operation_data = data.read()
             return operation_data
 
@@ -726,7 +728,7 @@ class FileManager:
                 try:
                     file_content = gr.git.show(f'{ch.commit_hash}:main.ftml')
                     main_ftml_path = operation_path / 'main.ftml'
-                    main_ftml_path.write_text(file_content, encoding='utf-8')
+                    main_ftml_path.write_text(file_content, encoding='utf-8', newline='')
                     gr.index.add(['main.ftml'])
                     cm = gr.index.commit(f"checkout to {ch.commit_hash}")
                     change = Change(ch.op_id, user.id, cm.hexsha)

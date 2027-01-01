@@ -73,7 +73,7 @@ def mscolab_session_app():
 # that can't be satisfied if some other directory's test runs first in the same worker.
 #
 # This issue would also be avoided if the background server process wasn't started with multiprocessing and a fork, but
-# with a real subprocess, which would solve some other issues (e.g. testing on Windows) as well.
+# with a real subprocess. Systems without fork (Windows) serve the app from a thread, see _running_server_in_thread.
 @pytest.fixture(scope="session")
 def mscolab_session_server(mscolab_session_app):
     """Session-scoped fixture that provides a running MSColab server.
@@ -222,15 +222,61 @@ def _start_server(host, port_queue, app):
     srv.serve_forever()
 
 
+def _wait_until_ready(url, server_error):
+    """Wait until the server at url answers, server_error() describes a server that stopped, else None"""
+    from tests.utils import is_url_response_ok
+    start_time = time.time()
+    sleep_time = 0.01
+    time_out = 20
+    # we check only for the root url, index.html may take longer
+    readiness_url = urllib.parse.urljoin(url, "/")
+    while not is_url_response_ok(readiness_url):
+        error = server_error()
+        if error is not None:
+            raise RuntimeError(f"{error} at {url}")
+        if (time.time() - start_time) > time_out:
+            raise RuntimeError(f"Server did not start within {time_out} seconds at {url}")
+        time.sleep(sleep_time)
+        sleep_time *= 2
+        if sleep_time > 1:
+            sleep_time = 1
+
+
+@contextmanager
+def _running_server_in_thread(app, host):
+    """Context manager that serves the app from a thread of this process and returns its URL.
+
+    For systems without the multiprocessing start method 'fork', e.g. Windows: a spawned process
+    would have to build the app again from its settings, the thread serves the same app object.
+    Both servers share the process with the tests, the MSColab server and the tests use the same
+    database connection pool then.
+    """
+    import threading
+    from werkzeug.serving import make_server
+    srv = make_server(host, 0, app, threaded=True)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://{host}:{srv.server_address[1]}"
+        app.config['URL'] = url
+        _wait_until_ready(url, lambda: None if thread.is_alive() else "Server thread stopped early")
+        yield url
+    finally:
+        srv.shutdown()
+        thread.join(timeout=10)
+        srv.server_close()
+
+
 @contextmanager
 def _running_server(app):
     """Context manager that starts the app in a werkzeug server and returns its URL."""
-    from tests.utils import is_url_response_ok
     scheme = "http"
     host = "127.0.0.1"
 
     if "fork" not in multiprocessing.get_all_start_methods():
-        pytest.skip("requires the multiprocessing start_method 'fork', which is unavailable on this system")
+        with _running_server_in_thread(app, host) as url:
+            yield url
+        return
 
     ctx = multiprocessing.get_context("fork")
     # We are using a queue to retrieve the port selected in the child process.
@@ -248,21 +294,9 @@ def _running_server(app):
         url = f"{scheme}://{host}:{port}"
         app.config['URL'] = url
 
-        start_time = time.time()
-        sleep_time = 0.01
-        time_out = 20
-        # we check only for the root url, index.html may take longer
-        readiness_url = urllib.parse.urljoin(url, "/")
-        while not is_url_response_ok(readiness_url):
-            if not process.is_alive():
-                # show the exitcode for further debugging
-                raise RuntimeError(f"Server process exited early with code {process.exitcode} at {url}")
-            if (time.time() - start_time) > time_out:
-                raise RuntimeError(f"Server did not start within {time_out} seconds at {url}")
-            time.sleep(sleep_time)
-            sleep_time *= 2
-            if sleep_time > 1:
-                sleep_time = 1
+        # show the exitcode for further debugging
+        _wait_until_ready(url, lambda: None if process.is_alive()
+                          else f"Server process exited early with code {process.exitcode}")
         yield url
     finally:
         process.terminate()

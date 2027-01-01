@@ -665,6 +665,8 @@ class Test_Server:
             response = test_client.get('/fetch_profile_image', data={"token": token, "user_id": str(user.id)})
             assert response.status_code == 200
             assert response.data == image.getvalue()
+            # closes the file send_file opened, Windows refuses to delete an open file
+            response.close()
             response = test_client.post('/delete_own_account', data={"token": token})
             assert response.status_code == 200
         assert not image_file.exists()

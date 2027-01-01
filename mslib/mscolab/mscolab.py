@@ -29,7 +29,6 @@ import argparse
 import logging
 import platform
 import os
-import shutil
 import sys
 import secrets
 import shlex
@@ -49,6 +48,7 @@ from mslib.mscolab.app import InsecureSecretError, create_app, create_files, rep
 
 from mslib.mscolab.seed import seed_data, add_user, add_all_users_default_operation, \
     add_all_users_to_all_operations, delete_user
+from mslib.mscolab.utils import remove_tree
 from mslib.utils import setup_logging
 
 
@@ -145,6 +145,9 @@ def handle_db_reset(verbose=True):
             for name in files:
                 full_file_path = Path(root) / name
                 if not _is_database_file(full_file_path, db_path):
+                    if not os.access(full_file_path, os.W_OK):
+                        # git makes its object files read-only, which Windows refuses to delete
+                        full_file_path.chmod(stat.S_IWRITE)
                     full_file_path.unlink()
             for name in dirs:
                 dir_path = Path(root) / name
@@ -156,7 +159,7 @@ def handle_db_reset(verbose=True):
                     # Directory might not be empty or already removed
                     pass
     elif Path(current_app.config['DATA_DIR']).exists():
-        shutil.rmtree(current_app.config['DATA_DIR'])
+        remove_tree(current_app.config['DATA_DIR'])
     create_files()
     # Release the connections opened during migration, mirroring the dispose() at the
     # start of this function. This frees the SQLite write lock so another process
@@ -556,7 +559,7 @@ def handle_sso_crts_init():
     """
     print("\n\nmscolab sso conf initiating......")
     if os.path.exists(current_app.config['SSO_DIR']):
-        shutil.rmtree(current_app.config['SSO_DIR'])
+        remove_tree(current_app.config['SSO_DIR'])
     create_files()
     if not handle_mscolab_certificate_init():
         print('Error while handling mscolab certificate.')

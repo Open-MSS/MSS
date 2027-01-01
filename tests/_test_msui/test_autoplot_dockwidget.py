@@ -138,7 +138,7 @@ class TestMissingFlighttrackMessage:
             ("/home/mss/mssautoplot.json", "example.ftml"))
         assert message == (
             "The flight track file of 'flight1' does not exist:\n"
-            "/home/mss/example.ftml\n"
+            f"{Path('/home/mss/example.ftml')}\n"
             "\n"
             "The configuration /home/mss/mssautoplot.json names it 'example.ftml', "
             "without a directory, so it is looked up next to that file.\n"

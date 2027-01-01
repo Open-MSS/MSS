@@ -35,7 +35,7 @@ def test_processEvents_is_not_used_in_tests(request):
             # Skip the current file
             continue
         assert (
-            "processEvents" not in test_file.read_text()
+            "processEvents" not in test_file.read_text(encoding="utf-8")
         ), "processEvents is mentioned in {}".format(test_file.relative_to(request.config.rootdir))
 
 
@@ -47,7 +47,7 @@ def test_qWait_is_not_used_in_tests(request):
             # Skip the current file
             continue
         assert (
-            "qWait(" not in test_file.read_text()
+            "qWait(" not in test_file.read_text(encoding="utf-8")
         ), "qWait is mentioned in {}".format(test_file.relative_to(request.config.rootdir))
 
 
