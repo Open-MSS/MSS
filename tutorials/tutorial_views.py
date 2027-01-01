@@ -412,18 +412,11 @@ def _sv_layers(os_screen_region, tvll_region):
     pag.move(0, gap, duration=1)
     pag.click(interval=1)
     pag.sleep(3)
-    # Multilayering on again
     pag.move(0, -gap * 4, duration=1)
     pag.click(interval=1)
     pag.sleep(3)
-    # Check Cloud Cover, else multilayering has no layer: the next change of the
-    # path (inserting a waypoint) clears the side view (#3408). A click on its
-    # checkbox depends on the platform's style (on Windows it hit the edge of the
-    # box and missed it), so select the row by its text and check it with space.
-    pag.click(temp1 + 50, temp2 + 70, interval=2)
-    pag.sleep(1)
-    pag.press('space')
-    pag.sleep(3)
+    # Setting different levels and valid time
+    pag.click(temp1, temp2 + (gap * 4), interval=2)
 
 
 def _tab_reverse(os_screen_region):
