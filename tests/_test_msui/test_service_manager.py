@@ -9,6 +9,7 @@
     This file is part of MSS.
 
     :copyright: Copyright 2026 Jan Eisermann
+    :copyright: Copyright 2026-2027 by the MSS team, see AUTHORS.
     :license: APACHE-2.0, see LICENSE for details.
 
     Licensed under the Apache License, Version 2.0 (the "License");
