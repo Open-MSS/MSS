@@ -32,12 +32,15 @@ import os
 import shutil
 import sys
 import secrets
+import shlex
+import stat
 import subprocess  # nosec B404  # runs fixed admin commands, see below
 import git
 import flask_migrate
 from pathlib import Path
 
 from flask import current_app
+from sqlalchemy.engine import make_url
 
 from mslib import __version__
 from mslib.mscolab import migrations
@@ -171,10 +174,158 @@ def handle_db_reset(verbose=True):
         print("Database has been reset successfully!")
 
 
+def create_sqlite_database_dir():
+    """
+    Creates the directory of a SQLite database file, without it no new database can be created
+
+    Must be called in an application context. Other databases need nothing here, and the data directories of the
+    server are created by the actions that use them (handle_db_reset), not for every database action. A relative
+    path is resolved against the instance path of the app, as Flask-SQLAlchemy opens it. A SQLite URI
+    (sqlite:///file:...?uri=true) is left to the administrator who wrote it: its path can be escaped, a drive path
+    on Windows or a database in memory (mode=memory).
+    """
+    url = make_url(current_app.config["SQLALCHEMY_DATABASE_URI"])
+    if url.get_backend_name() != "sqlite" or url.database in (None, "", ":memory:") or url.query.get("uri"):
+        return
+    database = url.database
+    if not os.path.isabs(database):
+        database = os.path.join(current_app.instance_path, database)
+    Path(database).parent.mkdir(parents=True, exist_ok=True)
+
+
 def handle_db_seed():
     handle_db_reset(verbose=False)
     seed_data()
     print("Database seeded successfully!")
+
+
+SETTINGS_FILE_TEMPLATE = '''# -*- coding: utf-8 -*-
+"""
+    mscolab_settings
+    ~~~~~~~~~~~~~~~~
+
+    Settings of the MSColab server, created by "mscolab settings --init".
+
+    All settings with their defaults are in mslib/mscolab/conf.py, a commented example is in
+    https://mss.readthedocs.io/en/stable/mscolab.html#configuring-your-mscolab-server
+"""
+
+# Random keys, created for this file to try out a local server.
+# Replace them with keys of your own before others can reach the server, e.g. from
+#     python -c "import secrets; print(secrets.token_urlsafe(32))"
+# Keep this file secret: anyone who knows SECRET_KEY can log in as any user.
+# The environment variable MSCOLAB_SECRET_KEY wins over SECRET_KEY of this file.
+SECRET_KEY = "{secret_key}"
+
+# lets the mscolab command notify a running server, e.g. after mscolab db --delete_users_by_file
+ADMIN_TOKEN = "{admin_token}"
+'''
+
+
+def pythonpath_command(settings_dir, windows=None):
+    """
+    The shell command that puts settings_dir in front of the python path and keeps its other directories, for
+    cmd.exe on Windows, else for a POSIX shell
+    """
+    if windows is None:
+        windows = os.name == "nt"
+    if windows:
+        return f"set PYTHONPATH={settings_dir};%PYTHONPATH%"
+    return f"export PYTHONPATH={shlex.quote(str(settings_dir))}${{PYTHONPATH:+:$PYTHONPATH}}"
+
+
+def not_private_reason(path, parents=False):
+    """
+    Why others could change path, or None: if they own it or can write to it, they can also put a module into a
+    directory of the python path, which then runs as the code of the user. With parents, the same for a directory
+    above it, where others could replace path, unless it has the sticky bit (/tmp) or belongs to root. Links are
+    resolved first, the directories above the target count. Checked on POSIX systems only.
+    """
+    if os.name != "posix":
+        return None
+    try:
+        real_path = path.resolve(strict=True)
+        status = real_path.stat()
+        above = [(parent, parent.stat()) for parent in real_path.parents] if parents else []
+    except (OSError, RuntimeError) as error:
+        # e.g. a link to a missing file, or a loop of links (RuntimeError up to Python 3.12)
+        return f"can't be checked ({error.strerror if isinstance(error, OSError) else error})"
+    if status.st_uid != os.geteuid():
+        return "is not owned by you"
+    if status.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return "can be written by others"
+    for parent, parent_status in above:
+        if parent_status.st_uid not in (0, os.geteuid()) or (
+                parent_status.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not parent_status.st_mode & stat.S_ISVTX):
+            return f'is in "{parent}", where others can replace it'
+    return None
+
+
+def handle_settings_init(settings_dir):
+    """
+    Creates mscolab_settings.py with random keys in settings_dir
+
+    On POSIX systems the file is readable only by its owner (mode 600). On Windows it gets the permissions of
+    settings_dir, which has to be a directory only its owner can read, e.g. the default ~/mss in the user profile.
+    An existing file is never overwritten. A new settings_dir gets mode 700. On POSIX systems a settings_dir or an
+    existing file that others own or can write to is refused, its directory would be in the python path. Returns the
+    path of the new file, or None if it exists already or settings_dir can't be in the python path.
+
+    Links in settings_dir are resolved: the real directory is checked, gets the file and is the one to put in the
+    python path, so replacing a link afterwards changes nothing.
+    """
+    def contains_pathsep(path):
+        if os.pathsep in str(path):
+            print(f'mscolab: "{path}" contains "{os.pathsep}", which separates the directories of the python '
+                  f'path. Choose a directory without it.', file=sys.stderr)
+            return True
+        return False
+
+    settings_dir = Path(settings_dir).expanduser().absolute()
+    if contains_pathsep(settings_dir):
+        return None
+    try:
+        # with parents=True the mode would apply to the last directory only
+        for directory in reversed((settings_dir, *settings_dir.parents)):
+            directory.mkdir(mode=0o700, exist_ok=True)
+        settings_dir = settings_dir.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        # e.g. a file or a broken link in its place
+        print(f'mscolab: "{settings_dir}" can\'t be used as directory: {error}', file=sys.stderr)
+        return None
+    if contains_pathsep(settings_dir):
+        return None
+    settings_file = settings_dir / "mscolab_settings.py"
+    use_it = (f"To use it, add its directory to your python path, e.g.\n"
+              f"    {pythonpath_command(settings_dir)}")
+    reason = not_private_reason(settings_dir, parents=True)
+    if reason is not None:
+        print(f'mscolab: "{settings_dir}" {reason}, but every module in a directory of the python path can run as '
+              f'your code. Choose a directory that you own and only you can write to (chmod go-w).', file=sys.stderr)
+        return None
+    content = SETTINGS_FILE_TEMPLATE.format(secret_key=secrets.token_urlsafe(32),
+                                            admin_token=secrets.token_urlsafe(32))
+    try:
+        fd = os.open(settings_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        reason = not_private_reason(settings_file, parents=True)
+        if reason is not None:
+            print(f'mscolab: "{settings_file}" exists already and {reason}: don\'t use it.', file=sys.stderr)
+        else:
+            print(f'mscolab: "{settings_file}" exists already, it is not overwritten.\n{use_it}', file=sys.stderr)
+        return None
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fobj:
+            fobj.write(content)
+    except BaseException:
+        # an empty or partly written file would block the next try, or fail at import
+        settings_file.unlink(missing_ok=True)
+        raise
+    print(f'Created "{settings_file}" with random keys. Replace them with keys of your own before others can '
+          f'reach the server.\n{use_it}')
+    if os.name == "nt":
+        print("The file has the permissions of its directory: keep it in a directory only you can read.")
+    return settings_file
 
 
 def handle_mscolab_certificate_init():
@@ -441,6 +592,11 @@ def main():
     except (InsecureSecretError, BasicAuthSettingError) as ex:
         # a configuration error, no traceback
         print(f"mscolab: {ex}", file=sys.stderr)
+        # MSCOLAB_SECRET_KEY wins over the settings, a new settings file wouldn't change a rejected one
+        if (isinstance(ex, InsecureSecretError) and "mscolab_settings" not in sys.modules
+                and not os.environ.get("MSCOLAB_SECRET_KEY", "").strip()):
+            print('mscolab: no mscolab_settings found in your python path, "mscolab settings --init" creates one '
+                  'with random keys', file=sys.stderr)
         sys.exit(1)
 
 
@@ -455,6 +611,13 @@ def _main():
                                default=False)
     server_parser.add_argument("--logfile", help="If set to a name log output goes to that file", dest="logfile",
                                default=None)
+
+    settings_parser = subparsers.add_parser("settings", help="Create the settings of the mscolab server")
+    settings_actions = settings_parser.add_mutually_exclusive_group(required=True)
+    settings_actions.add_argument("--init", action="store_true",
+                                  help="creates mscolab_settings.py with random keys, an existing one is kept")
+    settings_parser.add_argument("--dir", default=os.path.join("~", "mss"),
+                                 help="directory of the new mscolab_settings.py (default: %(default)s)")
 
     database_parser = subparsers.add_parser("db", help="Manage mscolab database")
 
@@ -511,8 +674,14 @@ def _main():
     if args.action == "start":
         handle_start(args)
 
+    elif args.action == "settings":
+        if args.init and handle_settings_init(args.dir) is None:
+            sys.exit(1)
+
     elif args.action == "db":
         with create_app().app_context():
+            # e.g. for the first db --seed of an installation
+            create_sqlite_database_dir()
             # a development database that ran an earlier state of the migration of the next release
             repair_schema()
             if args.reset:

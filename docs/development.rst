@@ -234,6 +234,12 @@ You can view the default configuration of MSColab in the file `mslib/mscolab/con
 If you want to change any values of the configuration, please take a look at the "Configuring Your MSColab Server"
 section in :ref:`mscolab`
 
+The server needs a secret key. For development, create a mscolab_settings.py with random keys and add its
+directory to your python path::
+
+   mscolab settings --init
+   export PYTHONPATH=~/mss
+
 When using for the first time you need to initialise your database. Use the command :code:`mscolab start`
 to initialise it. The default database is a sqlite3 database.
 If you want to play around with example data, you can import it using `mscolab db --seed`.

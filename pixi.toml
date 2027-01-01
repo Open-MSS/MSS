@@ -97,6 +97,8 @@ pymysql = ">=0.9.3"
 python-engineio = ">=4.13.2"
 python-socketio = ">=5.16.2"
 pyyaml = "*"
+# psycopg 3 drives postgresql:// URLs and URL.database is unescaped since 2.1
+sqlalchemy = ">=2.1"
 
 [feature.mscolab.tasks]
 test-mscolab = { cmd = "env QT_QPA_PLATFORM=offscreen pytest -v -n logical tests/_test_mscolab", default-environment = "dev" }

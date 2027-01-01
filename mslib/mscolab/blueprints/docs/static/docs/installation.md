@@ -32,6 +32,15 @@ export MSCOLAB_SECRET_KEY=$(python -c "import secrets; print(secrets.token_urlsa
 mscolab start
 ```
 
+Or let `mscolab settings --init` create `~/mss/mscolab_settings.py` with
+random keys and add its directory to your python path:
+
+```sh
+mscolab settings --init
+export PYTHONPATH=~/mss
+mscolab start
+```
+
 The first start initializes the database, using SQLite by default. Check
 the server status at <http://127.0.0.1:8083/status>. Stop the foreground
 server with Ctrl+C.
