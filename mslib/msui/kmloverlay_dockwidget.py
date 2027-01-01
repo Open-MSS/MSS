@@ -634,8 +634,7 @@ class KMLOverlayControlWidget(QtWidgets.QWidget, ui.Ui_KMLOverlayDockWidget):
             filepath = Path(filename)
             if filename.endswith('.kml'):
                 try:
-                    element = []
-                    count = 0  # used to count elements in order; see usage below
+                    super_root = et.Element("Folder")  # has one <Folder> for each checked file
                     for index in checked_files:  # index is the indices of checked files
                         source_path = Path(self.listWidget.item(index).text())
                         # Create a secure XML Parser
@@ -643,28 +642,20 @@ class KMLOverlayControlWidget(QtWidgets.QWidget, ui.Ui_KMLOverlayDockWidget):
                         # resolve_entities False, prevents entity expansion
                         # no_network, prevents automatically loading remote documents
                         # https://gist.github.com/jack-om/f2c762f399e6ee652f05320921ece4c9
-                        with source_path.open('r') as kmlf:
+                        with source_path.open('rb') as kmlf:  # binary, the XML file itself names its encoding
                             tree = et.parse(kmlf, parser=secure_parser)  # parsed with the secured parser
-                            root = tree.getroot()  # get the root of the file
-                            self.remove_ns(root)  # removes <kml> and </kml>
-                            element.append(copy.deepcopy(root[0]))
-                            if index == checked_files[0]:  # first checked file becomes the top kml file i.e. the base
-                                super_root = et.Element("Folder")
-                                super_root.insert(0, element[0])  # adds <Folder> at the top of stripped KML File
-                                count = count + 1
-                                continue  # since the super root cannot be its own sub root
-                            sub_root = et.Element("Folder")
-                            sub_root.insert(0, element[count])  # count used since its consecutive, not index
-                            element[0].append(sub_root)
-                            count = count + 1
+                        root = tree.getroot()  # get the root of the file
+                        self.remove_ns(root)  # removes the namespace of <kml>
+                        # without the comments beside the <Document>, <Folder> or <Placemark> of the file
+                        sub_root = et.SubElement(super_root, "Folder")
+                        sub_root.extend([child for child in root if isinstance(child.tag, str)])
 
-                    logging.debug(et.tostring(super_root, encoding='utf-8').decode('UTF-8'))
                     newkml = et.Element("kml")  # create new <kml> element
                     newkml.attrib['xmlns'] = 'http://www.opengis.net/kml/2.2'  # add xmlns attribute
                     newkml.insert(0, super_root)
-                    logging.debug(et.tostring(newkml, encoding='utf-8').decode('UTF-8'))
-                    with filepath.open('w') as output:  # write file
-                        output.write(et.tostring(newkml, encoding='utf-8').decode('UTF-8'))
+                    merged = et.tostring(newkml, encoding='UTF-8', xml_declaration=True)
+                    logging.debug(merged.decode('UTF-8'))
+                    filepath.write_bytes(merged)
                     self.labelStatusBar.setText(
                         "Status: Merged File " + filepath.name + " stored at " + str(filepath.parent))
                 except (OSError, IOError) as ex:
