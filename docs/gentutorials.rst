@@ -9,6 +9,8 @@ There are twelve such total automating scripts that are meant for explaining twe
 software and it's use.
 Listing them below as:
 
+* tutorial_airdata.py for demonstrating the airports of the Airports/Airspaces dockwidget of topview.
+
 * tutorial_hexagoncontrol.py for explaining hexagon control in table view.
 
 * tutorial_kml.py for explaining kml dockwidget in topview.
