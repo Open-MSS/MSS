@@ -227,13 +227,114 @@ directly to the server, e.g. :code:`http://127.0.0.1:8087`, and refuse the endpo
 Backup Data Base
 ................
 
-For backups you can dump by `pg_dump -d mscolab -f output.sql` the sqlite database
-and restore it by `psql -v ON_ERROR_STOP=1 < new_db.sql`
+MSColab stores permissions in the database, but keeps flight tracks and uploads on disk.
+Restoring only the database can give an old operation's members access to a newer track
+if the operation path has been reused.
 
-On a PostgreSQL db you can regularly do backups by creating a dump
-by `pg_dump <https://www.postgresql.org/docs/current/app-pgdump.html>`_ using a cron job ::
+These steps cover the database, operation repositories and uploads. For SAML installations,
+back up and restore ``SSO_DIR`` separately. Restrict access to the backup because it can
+contain private keys.
+
+The paths below assume the built-in defaults. The sample ``mscolab_settings.py`` sets
+``BASE_DIR`` to the directory containing the settings file. Check your active configuration
+and adjust the paths before running the commands.
+
+**Backup** (SQLite or PostgreSQL):
+
+#. Stop MSColab and any other writers. Keep them stopped until the backup is complete.
+#. Back up the database configured by ``SQLALCHEMY_DATABASE_URI`` as shown below.
+#. Copy ``OPERATIONS_DATA`` and ``UPLOAD_FOLDER`` into the same backup set. The built-in
+   paths are ``~/mss/colabdata/filedata`` and ``~/mss/colabdata/uploads``, respectively.
+   Include the hidden ``.git`` directories of the repositories created by MSColab.
+#. Preserve symbolic links to operation directories. For each external target, record
+   its path and back up the entire target repository, including its Git history.
+
+MSColab creates standalone repositories. If you have configured a linked Git worktree
+yourself, also preserve its ``.git`` file and the main repository, including the worktree
+metadata in ``.git/worktrees``.
+
+**Recovery** (SQLite or PostgreSQL):
+
+#. Stop MSColab and any other processes using the database or files.
+   Save the current database separately and move both current directories aside so you can roll back.
+#. Restore the database and both directories from the same backup set. Restore the files
+   into empty locations at the configured paths, preserving ownership and permissions.
+#. Move any existing external targets aside and restore the saved repositories to their
+   original paths, including any main repository saved above. Check that each link
+   resolves and that you can read the operation's Git history.
+#. Restart MSColab only after verifying the database, tracks and uploads.
+
+For SQLite, use the `sqlite3 command-line shell <https://www.sqlite.org/cli.html>`_.
+Use a new backup filename. The following example uses the default database path and restricts access
+to the new backup to its owner. The ``umask`` does not change permissions on an existing file::
+
+    (
+        umask 077
+        sqlite3 -readonly "$HOME/mss/colabdata/mscolab.db" ".backup '$HOME/mscolab-backup.db'"
+    )
+
+Keep MSColab stopped during recovery. The following commands copy the backup to a
+temporary database and run ``PRAGMA integrity_check`` before restoring the checked copy.
+The subshell returns a nonzero status if the backup is missing or empty, a command
+fails or the integrity check reports a problem::
+
+    (
+        umask 077
+        backup="$HOME/mscolab-backup.db"
+        if [ ! -f "$backup" ] || [ ! -s "$backup" ]; then
+            echo "Backup file missing or empty. Database was not restored." >&2
+            exit 1
+        fi
+
+        tmp=$(mktemp "${TMPDIR:-/tmp}/mscolab.XXXXXXXX") || exit 1
+        trap 'rm -f "$tmp"' EXIT
+        sqlite3 -readonly "$backup" ".backup '$tmp'" || exit 1
+        result=$(sqlite3 "$tmp" "PRAGMA integrity_check;") || exit 1
+        if [ "$result" != "ok" ]; then
+            echo "Integrity check failed. Database was not restored." >&2
+            exit 1
+        fi
+        sqlite3 "$HOME/mss/colabdata/mscolab.db" ".restore '$tmp'"
+    )
+
+For PostgreSQL, ``pg_dump`` and ``psql`` do not read ``mscolab_settings.py``. In both
+the shell and the cron job, set the
+`connection environment variables <https://www.postgresql.org/docs/current/libpq-envars.html>`_
+to match ``SQLALCHEMY_DATABASE_URI``. Set ``PGHOST``, ``PGPORT`` and ``PGUSER`` for the host,
+port and user. Carry over any TLS settings as well. For example, if the URI specifies
+``sslmode=verify-full`` and ``sslrootcert``, set ``PGSSLMODE=verify-full`` and point
+``PGSSLROOTCERT`` to the same root certificate file.
+
+If a password is required, use the
+`password file <https://www.postgresql.org/docs/current/libpq-pgpass.html>`_
+of the account running the command.
+
+PostgreSQL dumps contain email addresses and password hashes. Use a new filename so
+``umask 077`` restricts the dump to its owner. To back up the ``mscolab`` database,
+run `pg_dump <https://www.postgresql.org/docs/current/app-pgdump.html>`_::
+
+    (
+        umask 077
+        pg_dump -d mscolab -f output.sql
+    )
+
+Create an empty PostgreSQL database (named ``mscolab_restored`` in this example), then restore the same dump
+with `psql <https://www.postgresql.org/docs/current/app-psql.html>`_::
+
+    psql -d mscolab_restored -v ON_ERROR_STOP=1 -f output.sql
+
+Before restarting MSColab, update ``SQLALCHEMY_DATABASE_URI`` in ``mscolab_settings.py`` to point
+to ``mscolab_restored`` and verify that the matching files are in place.
+
+The following cron script dumps the database while MSColab is running. It does not
+capture matching operation files and uploads. For a matching backup set, follow the steps
+above with all writers stopped.
+
+Use the database name from ``SQLALCHEMY_DATABASE_URI`` in the script. If you switch
+to ``mscolab_restored``, change ``-d mscolab`` to ``-d mscolab_restored``::
 
     #!/bin/bash
+    umask 077
     timestamp=$(date +%Y%m%d_%H%M)
     pg_dump -d mscolab -f "/home/mscolab/dump/$timestamp.sql"
 
