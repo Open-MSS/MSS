@@ -140,6 +140,10 @@ def _mode(path):
 @pytest.fixture
 def windows_removal(monkeypatch):
     """os.unlink refuses read-only files, as on Windows"""
+    monkeypatch.setattr(utils, "_READ_ONLY_BLOCKS_REMOVAL", True)
+    if os.name == "nt":
+        # the real os.unlink refuses them, and os.access can't leave links unfollowed there
+        return
     real_unlink = os.unlink
 
     def unlink(path, *, dir_fd=None):
@@ -147,7 +151,6 @@ def windows_removal(monkeypatch):
             raise PermissionError(13, "read-only", path)
         real_unlink(path, dir_fd=dir_fd)
 
-    monkeypatch.setattr(utils, "_READ_ONLY_BLOCKS_REMOVAL", True)
     monkeypatch.setattr(os, "unlink", unlink)
 
 
@@ -177,6 +180,7 @@ def test_read_only_not_cleared_elsewhere(tmp_path, monkeypatch):
     """on POSIX the mode of a file doesn't matter for its removal, a PermissionError has another cause"""
     monkeypatch.setattr(utils, "_READ_ONLY_BLOCKS_REMOVAL", False)
     path = _read_only_file(tmp_path / "object")
+    mode = _mode(path)
 
     def unlink(path, *, dir_fd=None):
         raise PermissionError(1, "not permitted", path)
@@ -184,11 +188,12 @@ def test_read_only_not_cleared_elsewhere(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "unlink", unlink)
     with pytest.raises(PermissionError):
         remove_file(path)
-    assert _mode(path) == stat.S_IREAD
+    assert _mode(path) == mode
 
 
 def test_remove_tree_with_read_only_files_and_links(tmp_path, windows_removal):
     outside = _read_only_file(tmp_path / "outside")
+    mode = _mode(outside)
     tree = tmp_path / "tree"
     (tree / "objects").mkdir(parents=True)
     _read_only_file(tree / "objects" / "ab")
@@ -196,4 +201,4 @@ def test_remove_tree_with_read_only_files_and_links(tmp_path, windows_removal):
     _symlink(tree / "dangling", tmp_path / "gone")
     remove_tree(tree)
     assert not tree.exists()
-    assert _mode(outside) == stat.S_IREAD
+    assert _mode(outside) == mode  # 0o400 on POSIX, 0o444 on Windows

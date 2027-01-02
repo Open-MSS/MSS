@@ -500,6 +500,7 @@ class Test_Mscolab:
         outside = tmp_path / "outside"
         outside.write_text("x")
         outside.chmod(stat.S_IREAD)
+        mode = stat.S_IMODE(outside.stat().st_mode)  # 0o400 on POSIX, 0o444 on Windows
         operations = Path(current_app.config['OPERATIONS_DATA'])
         try:
             os.symlink(outside, operations / "link")
@@ -509,7 +510,7 @@ class Test_Mscolab:
         handle_db_reset(verbose=False)
         assert not os.path.lexists(operations / "link")
         assert not os.path.lexists(operations / "dangling")
-        assert stat.S_IMODE(outside.stat().st_mode) == stat.S_IREAD
+        assert stat.S_IMODE(outside.stat().st_mode) == mode
 
     def test_handle_db_reset_keeps_files_when_migration_fails(self):
         # the migrations run before the files are removed, so the database still matches its files
