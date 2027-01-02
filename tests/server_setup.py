@@ -200,9 +200,10 @@ def reset_mscolab_config_dir():
     for item_name in constants.MSCOLAB_SERVER_CONFIG_DIR.iterdir():
         if item_name.is_dir():
             shutil.rmtree(item_name, onerror=_remove_read_only)
-        else:
-            if item_name.name != "mscolab.db":
-                item_name.unlink()
+        elif not item_name.name.startswith("mscolab.db"):
+            # not the database, nor its -journal, -wal and -shm files: SQLite creates and removes them during a
+            # transaction, e.g. of a server thread (Windows) still finishing a request of the previous test
+            item_name.unlink(missing_ok=True)
 
     # Remove the client-side "work locally" cache. create_local_operation_file reuses an
     # existing FTML file, so stale waypoints would leak into any later test (or repeated
