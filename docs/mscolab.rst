@@ -287,10 +287,16 @@ fails or the integrity check reports a problem::
         sqlite3 "$HOME/mss/colabdata/mscolab.db" ".restore '$tmp'"
     )
 
-For PostgreSQL, ``pg_dump`` and ``psql`` do not read ``mscolab_settings.py``. Set
-``PGHOST``, ``PGPORT`` and ``PGUSER`` in the shell and in the cron job's environment
-to match the host, port and user in ``SQLALCHEMY_DATABASE_URI``. If a password is required,
-use the `password file <https://www.postgresql.org/docs/current/libpq-pgpass.html>`_
+For PostgreSQL, ``pg_dump`` and ``psql`` do not read ``mscolab_settings.py``. In both
+the shell and the cron job, set the
+`connection environment variables <https://www.postgresql.org/docs/current/libpq-envars.html>`_
+to match ``SQLALCHEMY_DATABASE_URI``. Set ``PGHOST``, ``PGPORT`` and ``PGUSER`` for the host,
+port and user. Carry over any TLS settings as well. For example, if the URI specifies
+``sslmode=verify-full`` and ``sslrootcert``, set ``PGSSLMODE=verify-full`` and point
+``PGSSLROOTCERT`` to the same root certificate file.
+
+If a password is required, use the
+`password file <https://www.postgresql.org/docs/current/libpq-pgpass.html>`_
 of the account running the command.
 
 PostgreSQL dumps contain email addresses and password hashes. Use a new filename so
