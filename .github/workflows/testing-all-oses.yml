@@ -27,8 +27,8 @@ jobs:
         cache: true
         environments: dev
     - name: Run tests
-      # The full suite can take more than 40 minutes on the macOS runners and about 70 minutes on Windows.
-      timeout-minutes: ${{ startsWith(matrix.os, 'windows-') && 90 || startsWith(matrix.os, 'macos-') && 60 || 40 }}
+      # The full suite can exceed 40 minutes on the macOS runners and needs about 2 hours on Windows.
+      timeout-minutes: ${{ startsWith(matrix.os, 'windows-') && 150 || startsWith(matrix.os, 'macos-') && 60 || 40 }}
       run: pixi run -e dev env QT_QPA_PLATFORM=offscreen pytest -v -n logical --durations=20 --cov=mslib tests
     - run: pixi run -e dev coverage xml
     - name: Send coverage to Coveralls (parallel)
