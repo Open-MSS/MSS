@@ -28,6 +28,7 @@
 import datetime
 import logging
 import os
+import sys
 from shutil import move
 
 import mock
@@ -505,6 +506,7 @@ class Test_WMS:
         with mock.patch.dict("sys.modules", {"mswms_auth": None}):
             assert mslib.mswms.app._load_allowed_users() == []
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses to replace a data file the server has open")
     def test_files_changed(self):
         def do_test():
             environ = {

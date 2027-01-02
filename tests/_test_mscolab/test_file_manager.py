@@ -28,7 +28,7 @@ import datetime
 import pytest
 import os
 import mock
-from pathlib import PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from werkzeug.datastructures import FileStorage
 
@@ -448,6 +448,19 @@ class Test_FileManager:
         with self.app.test_client():
             flight_path, operation = self._create_operation(flight_path="operation7")
             assert self.fm.get_file(operation.id, self.user).startswith('<?xml version="1.0" encoding="utf-8"?>')
+
+    def test_file_is_stored_as_sent(self):
+        # UTF-8 and the line ends of the client on every platform: on Windows, text mode wrote CRLF
+        # into main.ftml and the history, and get_file read it in the encoding of the locale
+        content = self.content1.replace("Takeoff", "Start in Jülich, Köln-Bonn")
+        with self.app.test_client():
+            _, operation = self._create_operation(flight_path="operation_as_sent")
+            assert self.fm.save_file(operation.id, content, self.user)
+            assert self.fm.get_file(operation.id, self.user) == content
+            change = self.fm.get_all_changes(operation.id, self.user)[0]
+            assert self.fm.get_change_content(change["id"], self.user) == content
+            main_ftml = Path(self.fm.data_dir) / operation.path / "main.ftml"
+            assert main_ftml.read_bytes() == content.encode("utf-8")
 
     def test_get_all_changes(self):
         with self.app.test_client():

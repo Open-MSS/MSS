@@ -28,6 +28,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 from pathlib import Path
 
 # Operation names become directory names below OPERATIONS_DATA. The msui client
@@ -103,9 +104,47 @@ def get_operation_dir(data_dir, path):
     return operation_dir
 
 
+# git makes its object files read-only, which Windows refuses to delete
+_READ_ONLY_BLOCKS_REMOVAL = os.name == "nt"
+
+
+def _can_clear_read_only(path):
+    """
+    Whether a removal of path that failed may be retried after clearing its read-only flag
+
+    git makes its object files read-only, which Windows refuses to delete; elsewhere the mode of a file doesn't
+    matter for its removal. Never through a symlink: chmod would change the mode of its target.
+    """
+    return _READ_ONLY_BLOCKS_REMOVAL and not os.path.islink(path) and not os.access(path, os.W_OK)
+
+
+def remove_file(path):
+    """os.unlink, also for the read-only files of the git repositories of operations on Windows"""
+    try:
+        os.unlink(path)
+    except PermissionError:
+        if not _can_clear_read_only(path):
+            raise
+        os.chmod(path, stat.S_IWRITE)
+        os.unlink(path)
+
+
+def _clear_read_only(function, path, exc_info):
+    """onerror of shutil.rmtree: git makes its object files read-only, which Windows refuses to delete"""
+    if not _can_clear_read_only(path):
+        raise exc_info[1]
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
+
+
+def remove_tree(directory):
+    """shutil.rmtree, also for the read-only files of the git repositories of operations on Windows"""
+    shutil.rmtree(directory, onerror=_clear_read_only)
+
+
 def _remove_tree(directory, what, path):
     try:
-        shutil.rmtree(directory())
+        remove_tree(directory())
     except FileNotFoundError:
         pass
     except (ValueError, OSError) as ex:

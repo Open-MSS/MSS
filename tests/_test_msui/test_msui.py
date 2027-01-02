@@ -62,8 +62,9 @@ def test_keep_config_file(qtbot):
     # in conftest we set always the mscolab_local_data_dir in the config file
     mscolab_local_data_dir = config_loader(dataset="mscolab_local_data_dir")
     _config = MSUI_CONFIG_FILE_PATH.read_text()
+    # json.dumps: JSON escapes the backslashes of a Windows path
     assert _config == f'''{{
-    "mscolab_local_data_dir": "{mscolab_local_data_dir}"
+    "mscolab_local_data_dir": {json.dumps(mscolab_local_data_dir)}
 }}'''
     config = """{
             "MSCOLAB_skip_archived_operations": true

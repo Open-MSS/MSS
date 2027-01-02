@@ -70,14 +70,10 @@ class Test_MscolabVersionHistory:
     def test_changes(self, qtbot):
         self._change_version_filter(0)
         len_prev = self.version_window.changes.count()
-        # make a changes
-        self.window.mscolab.waypoints_model.invert_direction()
-        self.window.mscolab.waypoints_model.invert_direction()
-
-        def assert_():
-            len_after = self.version_window.changes.count()
-            assert len_prev == (len_after - 2)
-        qtbot.wait_until(assert_)
+        # make two changes, each one shown before the next (the server can be slow, e.g. on Windows)
+        for count in (len_prev + 1, len_prev + 2):
+            self.window.mscolab.waypoints_model.invert_direction()
+            qtbot.wait_until(lambda: self.version_window.changes.count() == count)
 
     def test_set_version_name(self, qtbot):
         self._set_version_name(qtbot)
@@ -97,14 +93,14 @@ class Test_MscolabVersionHistory:
     def test_undo_changes(self, mockbox, qtbot):
         self._change_version_filter(0)
         assert self.version_window.changes.count() == 0
-        # make changes
-        for i in range(2):
+        # make two changes, each one stored before the next (the server can be slow, e.g. on Windows)
+        for count in (1, 2):
             self.window.mscolab.waypoints_model.invert_direction()
 
-        def assert_():
-            self.version_window.load_all_changes()
-            assert self.version_window.changes.count() == 2
-        qtbot.wait_until(assert_)
+            def assert_():
+                self.version_window.load_all_changes()
+                assert self.version_window.changes.count() == count
+            qtbot.wait_until(assert_)
         changes_count = self.version_window.changes.count()
         self._activate_change_at_index(1)
         QtTest.QTest.mouseClick(self.version_window.checkoutBtn, QtCore.Qt.LeftButton)

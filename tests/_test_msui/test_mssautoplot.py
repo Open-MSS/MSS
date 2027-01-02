@@ -72,11 +72,11 @@ class TestResolveFtmlPath:
 
     def test_fpath_overrides_directory(self):
         assert resolve_ftml_path("/home/mss/flights/example.ftml", "/data/campaign") == \
-            Path("/data/campaign/example.ftml")
+            Path("/data/campaign/example.ftml").resolve()
 
     def test_fpath_overrides_bare_filename(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
-        assert resolve_ftml_path("example.ftml", "/data/campaign") == Path("/data/campaign/example.ftml")
+        assert resolve_ftml_path("example.ftml", "/data/campaign") == Path("/data/campaign/example.ftml").resolve()
 
     def test_empty_fpath_is_ignored(self):
         assert resolve_ftml_path("/home/mss/flights/example.ftml", "") == \
@@ -95,4 +95,4 @@ class TestResolveFtmlPath:
 
     def test_fpath_wins_over_directory(self):
         assert resolve_ftml_path("example.ftml", fpath="/data/campaign", directory="/home/mss/flights") == \
-            Path("/data/campaign/example.ftml")
+            Path("/data/campaign/example.ftml").resolve()

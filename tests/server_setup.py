@@ -33,6 +33,7 @@
 import importlib.util
 import os
 import shutil
+import stat
 import sys
 
 import tests.constants as constants
@@ -89,11 +90,10 @@ import os
 import logging
 import secrets
 from pathlib import Path
-from urllib.parse import urljoin
 
-ROOT_DIR = "{constants.ROOT_DIR}"
+ROOT_DIR = {str(constants.ROOT_DIR)!r}
 # directory where mss output files are stored
-DATA_DIR = "{constants.MSCOLAB_DATA_DIR}"
+DATA_DIR = {str(constants.MSCOLAB_DATA_DIR)!r}
 # this will be removed
 OPERATIONS_DATA = Path(DATA_DIR)
 BASE_DIR = ROOT_DIR
@@ -136,7 +136,7 @@ MAIL_ENABLED = False
 
 # a PostgreSQL database of this test process with MSCOLAB_TEST_POSTGRES_URL, see tests/database.py
 from tests.database import server_database_uri
-SQLALCHEMY_DATABASE_URI = server_database_uri(urljoin(DATA_DIR, 'mscolab.db'))
+SQLALCHEMY_DATABASE_URI = server_database_uri(os.path.join(os.path.dirname(DATA_DIR), 'mscolab.db'))
 
 # enable SQLALCHEMY_ECHO
 SQLALCHEMY_ECHO = False
@@ -179,6 +179,17 @@ def ensure_mscolab_config():
     _load_module("mscolab_auth", constants.MSCOLAB_SERVER_CONFIG_DIR / constants.MSCOLAB_AUTH_FILE)
 
 
+def _remove_read_only(function, path, exc_info):
+    """onerror of shutil.rmtree: git makes its object files read-only, which Windows refuses to delete
+
+    As mslib.mscolab.utils._clear_read_only: only on Windows, never through a symlink (chmod would change its target)
+    """
+    if os.name != "nt" or os.path.islink(path) or os.access(path, os.W_OK):
+        raise exc_info[1]
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
+
+
 def reset_mscolab_config_dir():
     """Wipe and regenerate the mscolab config dir; called before every test
     in directories that exercise mscolab (moved verbatim out of the old
@@ -188,10 +199,11 @@ def reset_mscolab_config_dir():
     # but SQLAlchemy complains if the SQLite file is deleted.
     for item_name in constants.MSCOLAB_SERVER_CONFIG_DIR.iterdir():
         if item_name.is_dir():
-            shutil.rmtree(item_name)
-        else:
-            if item_name.name != "mscolab.db":
-                item_name.unlink()
+            shutil.rmtree(item_name, onerror=_remove_read_only)
+        elif not item_name.name.startswith("mscolab.db"):
+            # not the database, nor its -journal, -wal and -shm files: SQLite creates and removes them during a
+            # transaction, e.g. of a server thread (Windows) still finishing a request of the previous test
+            item_name.unlink(missing_ok=True)
 
     # Remove the client-side "work locally" cache. create_local_operation_file reuses an
     # existing FTML file, so stale waypoints would leak into any later test (or repeated

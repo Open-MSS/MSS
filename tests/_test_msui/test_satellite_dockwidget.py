@@ -26,6 +26,7 @@
 """
 
 import os
+import sys
 from datetime import datetime
 
 import mock
@@ -120,10 +121,13 @@ class Test_SatelliteDockWidget:
     def test_load_no_file(self, mockbox):
         QtTest.QTest.mouseClick(self.window.btLoadFile, QtCore.Qt.LeftButton)
         assert self.window.cbSatelliteOverpasses.count() == 0
+        # Windows refuses to open a directory as file with a PermissionError
+        error = ("<class 'PermissionError'>\n[Errno 13] Permission denied" if sys.platform == "win32"
+                 else "<class 'IsADirectoryError'>\n[Errno 21] Is a directory")
         mockbox.assert_called_once_with(
             self.window,
             'Satellite Overpass Tool',
-            "ERROR:\n<class 'IsADirectoryError'>\n[Errno 21] Is a directory: '.'"
+            f"ERROR:\n{error}: '.'"
         )
 
     @mock.patch("PyQt5.QtWidgets.QMessageBox.critical")

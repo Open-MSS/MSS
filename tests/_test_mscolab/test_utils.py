@@ -25,16 +25,18 @@
 """
 import datetime
 import os
+import stat
 import pytest
 import json
 
 from mslib.mscolab.app import create_files
 from mslib.mscolab.models import Operation, Message, MessageType, User
 from mslib.mscolab.seed import add_user, get_user
+from mslib.mscolab import utils
 from mslib.mscolab.utils import (get_recent_op_id, get_session_id,
                                  get_message_dict,
                                  get_user_id, is_valid_operation_path,
-                                 get_operation_dir)
+                                 get_operation_dir, remove_file, remove_tree)
 from mslib.mscolab.seed import XML_CONTENT_INIT
 
 from flask import current_app
@@ -116,3 +118,87 @@ def test_get_operation_dir(tmp_path):
     for path in ["", ".", "..", "../x", "a/b", "a/..", str(tmp_path.parent)]:
         with pytest.raises(ValueError):
             get_operation_dir(tmp_path, path)
+
+
+def _symlink(link, target):
+    try:
+        os.symlink(target, link)
+    except (OSError, NotImplementedError) as ex:
+        pytest.skip(f"can't create a symlink: {ex}")
+
+
+def _read_only_file(path):
+    path.write_text("x")
+    path.chmod(stat.S_IREAD)
+    return path
+
+
+def _mode(path):
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+@pytest.fixture
+def windows_removal(monkeypatch):
+    """os.unlink refuses read-only files, as on Windows"""
+    monkeypatch.setattr(utils, "_READ_ONLY_BLOCKS_REMOVAL", True)
+    if os.name == "nt":
+        # the real os.unlink refuses them, and os.access can't leave links unfollowed there
+        return
+    real_unlink = os.unlink
+
+    def unlink(path, *, dir_fd=None):
+        if not os.access(path, os.W_OK, dir_fd=dir_fd, follow_symlinks=False):
+            raise PermissionError(13, "read-only", path)
+        real_unlink(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+
+
+def test_remove_file_read_only_on_windows(tmp_path, windows_removal):
+    path = _read_only_file(tmp_path / "object")
+    remove_file(path)
+    assert not path.exists()
+
+
+def test_remove_file_dangling_link(tmp_path):
+    link = tmp_path / "link"
+    _symlink(link, tmp_path / "gone")
+    remove_file(link)
+    assert not os.path.lexists(link)
+
+
+def test_read_only_never_cleared_through_a_link(tmp_path, monkeypatch):
+    monkeypatch.setattr(utils, "_READ_ONLY_BLOCKS_REMOVAL", True)
+    target = _read_only_file(tmp_path / "target")
+    link = tmp_path / "link"
+    _symlink(link, target)
+    assert utils._can_clear_read_only(target)
+    assert not utils._can_clear_read_only(link)
+
+
+def test_read_only_not_cleared_elsewhere(tmp_path, monkeypatch):
+    """on POSIX the mode of a file doesn't matter for its removal, a PermissionError has another cause"""
+    monkeypatch.setattr(utils, "_READ_ONLY_BLOCKS_REMOVAL", False)
+    path = _read_only_file(tmp_path / "object")
+    mode = _mode(path)
+
+    def unlink(path, *, dir_fd=None):
+        raise PermissionError(1, "not permitted", path)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+    with pytest.raises(PermissionError):
+        remove_file(path)
+    assert _mode(path) == mode
+
+
+def test_remove_tree_with_read_only_files_and_links(tmp_path, windows_removal):
+    outside = _read_only_file(tmp_path / "outside")
+    mode = _mode(outside)
+    tree = tmp_path / "tree"
+    (tree / "objects").mkdir(parents=True)
+    _read_only_file(tree / "objects" / "ab")
+    _symlink(tree / "link", outside)
+    _symlink(tree / "dangling", tmp_path / "gone")
+    remove_tree(tree)
+    assert not tree.exists()
+    assert _mode(outside) == mode  # 0o400 on POSIX, 0o444 on Windows

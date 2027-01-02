@@ -76,9 +76,10 @@ class TestResolveFlightsPaths:
 
     def test_absolute_path_is_kept(self, tmp_path):
         flights = [["flight1", "", "", "/home/mss/flights/example.ftml", "", ""]]
-        # resolved like the other paths: on macOS /home is a symlink to /System/Volumes/Data/home
+        # resolved like the other paths: on macOS /home is a symlink to /System/Volumes/Data/home; on Windows
+        # a path without a drive is on the drive of the configuration's directory, not of the working directory
         assert AutoplotDockWidget.resolve_flights_paths(flights, tmp_path)[0][3] == \
-            str(Path("/home/mss/flights/example.ftml").resolve())
+            str((tmp_path / "/home/mss/flights/example.ftml").resolve())
 
     def test_home_is_expanded(self, tmp_path):
         flights = [["flight1", "", "", os.path.join("~", "example.ftml"), "", ""]]
@@ -138,7 +139,7 @@ class TestMissingFlighttrackMessage:
             ("/home/mss/mssautoplot.json", "example.ftml"))
         assert message == (
             "The flight track file of 'flight1' does not exist:\n"
-            "/home/mss/example.ftml\n"
+            f"{Path('/home/mss/example.ftml')}\n"
             "\n"
             "The configuration /home/mss/mssautoplot.json names it 'example.ftml', "
             "without a directory, so it is looked up next to that file.\n"
@@ -183,10 +184,11 @@ class TestFlightsSources:
                       ["flight2", "", "", "/home/mss/other.ftml", "", ""]]
         resolved = AutoplotDockWidget.resolve_flights_paths(configured, tmp_path)
         sources = AutoplotDockWidget.flights_sources("/home/mss/mssautoplot.json", configured, resolved)
-        # the keys are resolved paths: on macOS /home is a symlink to /System/Volumes/Data/home
+        # the keys are resolved paths: on macOS /home is a symlink to /System/Volumes/Data/home; on Windows
+        # a path without a drive is on the drive of the configuration's directory
         assert sources == {
             str(tmp_path.resolve() / "example.ftml"): ("/home/mss/mssautoplot.json", "example.ftml"),
-            str(Path("/home/mss/other.ftml").resolve()): ("/home/mss/mssautoplot.json", "/home/mss/other.ftml")}
+            str((tmp_path / "/home/mss/other.ftml").resolve()): ("/home/mss/mssautoplot.json", "/home/mss/other.ftml")}
 
     def test_entries_without_a_flighttrack_file_are_skipped(self, tmp_path):
         configured = [["", "", "", "", "", ""], ["operation1", "", "", "operation1", "", ""], []]
