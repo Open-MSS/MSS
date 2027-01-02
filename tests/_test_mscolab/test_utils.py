@@ -28,7 +28,6 @@ import os
 import stat
 import pytest
 import json
-from unittest import mock
 
 from mslib.mscolab.app import create_files
 from mslib.mscolab.models import Operation, Message, MessageType, User
@@ -149,8 +148,7 @@ def windows_removal(monkeypatch):
         real_unlink(path, dir_fd=dir_fd)
 
     monkeypatch.setattr(utils, "_READ_ONLY_BLOCKS_REMOVAL", True)
-    with mock.patch("os.unlink", side_effect=unlink):
-        yield
+    monkeypatch.setattr(os, "unlink", unlink)
 
 
 def test_remove_file_read_only_on_windows(tmp_path, windows_removal):
@@ -179,9 +177,13 @@ def test_read_only_not_cleared_elsewhere(tmp_path, monkeypatch):
     """on POSIX the mode of a file doesn't matter for its removal, a PermissionError has another cause"""
     monkeypatch.setattr(utils, "_READ_ONLY_BLOCKS_REMOVAL", False)
     path = _read_only_file(tmp_path / "object")
-    with mock.patch("os.unlink", side_effect=PermissionError(1, "not permitted", str(path))):
-        with pytest.raises(PermissionError):
-            remove_file(path)
+
+    def unlink(path, *, dir_fd=None):
+        raise PermissionError(1, "not permitted", path)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+    with pytest.raises(PermissionError):
+        remove_file(path)
     assert _mode(path) == stat.S_IREAD
 
 
